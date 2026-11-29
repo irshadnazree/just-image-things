@@ -1,3 +1,4 @@
+import { Glass, Surface } from '@irshadnazree/just-things-ui'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { formatFrameLabel, formatTimecode } from '../lib/video-frames'
 import type { FrameRecord, GridDensity } from '../lib/video-frames'
@@ -128,8 +129,10 @@ export function FrameGrid({
               const label = formatFrameLabel(frame.frameNumber, frame.numbering)
               const fullLabel = formatFrameLabel(frame.frameNumber, frame.numbering, true)
               return (
-                <article
+                <Surface
                   key={frame.index}
+                  render={<article />}
+                  padding="none"
                   className={`frame-card ${isSelected ? 'is-selected' : ''}`}
                   style={{ height: cardHeight }}
                 >
@@ -156,13 +159,18 @@ export function FrameGrid({
                           </svg>
                         )}
                       </span>
-                      {frame.isKeyframe && <span className="frame-kf-tag">KEY</span>}
+                      {frame.isKeyframe && (
+                        <Glass level="overlay" render={<span />} className="frame-kf-tag">
+                          KEY
+                        </Glass>
+                      )}
                     </div>
                   </button>
 
                   <div className="frame-card-actions">
-                    <button
-                      type="button"
+                    <Glass
+                      level="overlay"
+                      render={<button type="button" />}
                       className="frame-action-btn"
                       title="Inspect full resolution"
                       aria-label={`Inspect ${fullLabel}`}
@@ -172,13 +180,13 @@ export function FrameGrid({
                         <circle cx="7" cy="7" r="4.5" />
                         <path d="m10.5 10.5 3.2 3.2" strokeLinecap="round" />
                       </svg>
-                    </button>
-                    <button
-                      type="button"
+                    </Glass>
+                    <Glass
+                      level="overlay"
+                      render={<button type="button" disabled={isCopying} />}
                       className={`frame-action-btn ${isCopied ? 'is-copied' : ''}`}
                       title="Copy full-resolution frame to clipboard"
                       aria-label={`Copy ${fullLabel} to clipboard`}
-                      disabled={isCopying}
                       onClick={() => onCopy(frame)}
                     >
                       {isCopied ? (
@@ -191,9 +199,10 @@ export function FrameGrid({
                           <path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" />
                         </svg>
                       )}
-                    </button>
-                    <button
-                      type="button"
+                    </Glass>
+                    <Glass
+                      level="overlay"
+                      render={<button type="button" />}
                       className="frame-action-btn"
                       title="Download full-resolution frame"
                       aria-label={`Download ${fullLabel}`}
@@ -202,16 +211,16 @@ export function FrameGrid({
                       <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6">
                         <path d="M8 2.5v8m0 0-3-3m3 3 3-3M2.5 13h11" strokeLinecap="round" strokeLinejoin="round" />
                       </svg>
-                    </button>
+                    </Glass>
                   </div>
 
-                  <div className="frame-card-meta num">
+                  <div className="frame-card-meta jt-num">
                     <span className="frame-num" title={fullLabel}>
                       {label}
                     </span>
-                    <span className="frame-ts mono muted">{formatTimecode(frame.timestamp)}</span>
+                    <span className="frame-ts jt-mono jt-muted">{formatTimecode(frame.timestamp)}</span>
                   </div>
-                </article>
+                </Surface>
               )
             })}
           </div>

@@ -1,11 +1,26 @@
-import { AppHeader, AppHeaderBadge, Button, ThemeToggle } from '@irshadnazree/just-things-ui'
+import {
+  Button,
+  ChipGroup,
+  Field,
+  Glass,
+  Input,
+  NumberField,
+  Progress,
+  SegmentedControl,
+  Select,
+  Slider,
+  Spinner,
+  Switch,
+} from '@irshadnazree/just-things-ui'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { GeneratorRunner } from './app/generator'
 import type { GenerateProgress, GenerateResult } from './app/generator'
 import { CancelledError } from './app/pool'
-import { handleNavClick } from './app/router'
 import { triggerDownload } from './app/sinks'
-import { Field, NumberInput, Section, Slider, Toggle } from './components/controls'
+import { INTEGER_FORMAT, onInteger } from './app/number-field'
+import { Section } from './components/controls'
+import { SettingsDock } from './components/SettingsDock'
+import { SiteHeader } from './components/SiteHeader'
 import { formatBytes, formatDelta, formatDuration } from './lib/format-bytes'
 import { FORMAT_BY_ID } from './lib/formats'
 import type { EncodableFormat } from './lib/formats'
@@ -43,6 +58,16 @@ const TARGET_PRESETS: Array<{ label: string; value: string; unit: SizeUnit }> = 
 ]
 
 type StoredResult = Omit<GenerateResult, 'preview'>
+type Zoom = 'fit' | 'actual'
+
+const ZOOM_OPTIONS: Array<{ value: Zoom; label: string }> = [
+  { value: 'fit', label: 'Fit' },
+  { value: 'actual', label: '1:1' },
+]
+const FORMAT_OPTIONS = FORMAT_ORDER.map((id) => ({ value: id, label: FORMAT_BY_ID[id].label }))
+const DIMENSION_OPTIONS = DIMENSION_PRESETS.map((p) => ({ value: p.label, label: p.label }))
+const COMPLEXITY_OPTIONS = COMPLEXITY_LEVELS.map((l) => ({ value: l.value, label: l.label }))
+const TARGET_OPTIONS = TARGET_PRESETS.map((p) => ({ value: p.label, label: p.label }))
 
 function drawBitmap(canvas: HTMLCanvasElement | null, bitmap: ImageBitmap) {
   const ctx = canvas?.getContext('bitmaprenderer')
@@ -90,7 +115,7 @@ export default function GeneratePage() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const runIdRef = useRef(0)
-  const targetInputId = useId()
+  const targetHintId = useId()
   const [viewport, setViewport] = useState({ width: 0, height: 0 })
 
   const [width, setWidth] = useState(1280)
@@ -102,7 +127,7 @@ export default function GeneratePage() {
   const [targetValue, setTargetValue] = useState('')
   const [targetUnit, setTargetUnit] = useState<SizeUnit>('KB')
 
-  const [zoom, setZoom] = useState<'fit' | 'actual'>('fit')
+  const [zoom, setZoom] = useState<Zoom>('fit')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<GenerateProgress | null>(null)
@@ -125,17 +150,6 @@ export default function GeneratePage() {
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-
-  useEffect(() => {
-    if (!settingsOpen) { return }
-    document.documentElement.classList.add('sheet-open')
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setSettingsOpen(false)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      document.documentElement.classList.remove('sheet-open')
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [settingsOpen])
 
   const executeGenerate = useCallback(async () => {
     if (!canGenerate) { return }
@@ -225,247 +239,164 @@ export default function GeneratePage() {
     parsedTarget.bytes ? `target ${formatBytes(parsedTarget.bytes)}` : complexityLabel(complexity),
   ].filter(Boolean).join(' · ')
 
-  const progressPct = progress ? (progress.attempt / progress.maxAttempts) * 100 : 0
+  const activeDimension = DIMENSION_PRESETS.find((p) => p.width === width && p.height === height)?.label ?? ''
+  const activeTarget = TARGET_PRESETS.find((p) => p.value === targetValue && p.unit === targetUnit)?.label ?? ''
 
   return (
     <div className="app">
-      <AppHeader
-        className="topbar"
-        app="image"
-        homeHref="/"
-        actions={
-          <>
-            <a href="/" onClick={(e) => handleNavClick(e, '/')}>
-              Convert
-            </a>
-            <a href="/image-preview" onClick={(e) => handleNavClick(e, '/image-preview')}>
-              Video frames
-            </a>
-            <a href="https://github.com/irshadnazree/just-image-things" target="_blank" rel="noreferrer">
-              Source
-            </a>
-            <AppHeaderBadge title="Images are generated with WebAssembly in your browser">
-              Runs locally · nothing uploaded
-            </AppHeaderBadge>
-            <ThemeToggle />
-          </>
-        }
-      />
+      <SiteHeader current="/generate" badgeTitle="Images are generated with WebAssembly in your browser" />
 
-      <aside className={`sidebar ${settingsOpen ? 'is-open' : ''}`} aria-label="Generator settings">
-        <div className="settings">
-          <div className="sheet-head">
-            <h2>Generator settings</h2>
-            <Button variant="primary" onClick={() => setSettingsOpen(false)}>
-              Done
-            </Button>
+      <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Generator settings">
+        <Section title="Dimensions">
+          <div className="inline-fields">
+            <NumberField
+              aria-label="Width"
+              value={width}
+              min={MIN_DIMENSION}
+              max={MAX_DIMENSION}
+              format={INTEGER_FORMAT}
+              suffix="px"
+              onValueChange={onInteger(setWidth)}
+            />
+            <span className="times" aria-hidden>×</span>
+            <NumberField
+              aria-label="Height"
+              value={height}
+              min={MIN_DIMENSION}
+              max={MAX_DIMENSION}
+              format={INTEGER_FORMAT}
+              suffix="px"
+              onValueChange={onInteger(setHeight)}
+            />
           </div>
+          <ChipGroup
+            aria-label="Dimension presets"
+            columns="wrap"
+            size="sm"
+            options={DIMENSION_OPTIONS}
+            value={activeDimension}
+            onValueChange={(label) => {
+              const preset = DIMENSION_PRESETS.find((p) => p.label === label)
+              if (!preset) { return }
+              setWidth(preset.width)
+              setHeight(preset.height)
+            }}
+          />
+          {dimensionError ? (
+            <p className="note error-text" role="alert">
+              {dimensionError}
+            </p>
+          ) : (
+            <p className="note jt-num">
+              {((width * height) / 1_000_000).toFixed(2)} MP · up to {MAX_DIMENSION.toLocaleString()} px per side, 40 MP max
+            </p>
+          )}
+        </Section>
 
-          <Section title="Dimensions">
-            <div className="inline-fields">
-              <NumberInput
-                label="Width"
-                value={width}
-                min={MIN_DIMENSION}
-                max={MAX_DIMENSION}
-                suffix="px"
-                onChange={setWidth}
-              />
-              <span className="times" aria-hidden>×</span>
-              <NumberInput
-                label="Height"
-                value={height}
-                min={MIN_DIMENSION}
-                max={MAX_DIMENSION}
-                suffix="px"
-                onChange={setHeight}
-              />
-            </div>
-            <div className="chip-row">
-              {DIMENSION_PRESETS.map((preset) => {
-                const active = width === preset.width && height === preset.height
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    aria-pressed={active}
-                    className={`chip chip-sm ${active ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setWidth(preset.width)
-                      setHeight(preset.height)
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                )
-              })}
-            </div>
-            {dimensionError ? (
-              <p className="note error-text" role="alert">
-                {dimensionError}
-              </p>
-            ) : (
-              <p className="note num">
-                {((width * height) / 1_000_000).toFixed(2)} MP · up to {MAX_DIMENSION.toLocaleString()} px per side, 40 MP max
-              </p>
-            )}
-          </Section>
-
-          <Section title="Colour complexity">
+        <Section title="Colour complexity">
+          <Field description="Higher complexity adds colours and fine detail, increasing encoded size.">
             <Slider
               label="Complexity"
               value={complexity}
               min={0}
               max={100}
-              onChange={setComplexity}
-              format={(v) => `${v} · ${complexityLabel(v)}`}
-              hint="Higher complexity adds colours and fine detail, increasing encoded size."
+              formatValue={(v) => `${v} · ${complexityLabel(v)}`}
+              onValueChange={setComplexity}
             />
-            <div className="chip-row">
-              {COMPLEXITY_LEVELS.map((level) => {
-                const active = complexity === level.value
-                return (
-                  <button
-                    key={level.label}
-                    type="button"
-                    aria-pressed={active}
-                    className={`chip chip-sm ${active ? 'is-active' : ''}`}
-                    onClick={() => setComplexity(level.value)}
-                  >
-                    {level.label}
-                  </button>
-                )
-              })}
+          </Field>
+          <ChipGroup
+            aria-label="Complexity presets"
+            columns="wrap"
+            size="sm"
+            options={COMPLEXITY_OPTIONS}
+            value={complexity}
+            onValueChange={setComplexity}
+          />
+          <Field label="Seed" description="Same seed and settings always produce the exact same pixels.">
+            <div className="seed-row">
+              <NumberField
+                value={seed}
+                min={0}
+                max={2_147_483_647}
+                format={INTEGER_FORMAT}
+                onValueChange={onInteger(setSeed)}
+              />
+              <Button variant="secondary" size="sm" onClick={() => setSeed(randomSeed())}>
+                Randomize
+              </Button>
             </div>
-            <Field label="Seed" hint="Same seed and settings always produce the exact same pixels.">
-              <div className="seed-row">
-                <NumberInput
-                  label="Seed"
-                  value={seed}
-                  min={0}
-                  max={2_147_483_647}
-                  onChange={setSeed}
-                />
-                <Button variant="secondary" size="sm" onClick={() => setSeed(randomSeed())}>
-                  Randomize
-                </Button>
-              </div>
+          </Field>
+        </Section>
+
+        <Section title="Format">
+          <ChipGroup aria-label="Output format" options={FORMAT_OPTIONS} value={format} onValueChange={setFormat} />
+          {formatInfo.note && <p className="note">{formatInfo.note}</p>}
+          {formatInfo.losslessToggle && <Switch label="Lossless" checked={lossless} onCheckedChange={setLossless} />}
+        </Section>
+
+        <Section title="Target file size">
+          <div className="target-size-row">
+            <Field label="Expected size (optional)" invalid={parsedTarget.error !== null}>
+              <Input
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step="any"
+                placeholder="Default quality"
+                aria-describedby={targetHintId}
+                value={targetValue}
+                onChange={(e) => setTargetValue(e.target.value)}
+              />
             </Field>
-          </Section>
-
-          <Section title="Format">
-            <div className="format-grid" role="radiogroup" aria-label="Output format">
-              {FORMAT_ORDER.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={format === id}
-                  className={`chip ${format === id ? 'is-active' : ''}`}
-                  onClick={() => setFormat(id)}
-                >
-                  {FORMAT_BY_ID[id].label}
-                </button>
-              ))}
-            </div>
-            {formatInfo.note && <p className="note">{formatInfo.note}</p>}
-            {formatInfo.losslessToggle && (
-              <Toggle label="Lossless" checked={lossless} onChange={setLossless} />
+            <Select
+              aria-label="Target size unit"
+              value={targetUnit}
+              onChange={(e) => setTargetUnit(e.target.value as SizeUnit)}
+            >
+              <option value="KB">KB</option>
+              <option value="MB">MB</option>
+            </Select>
+            {targetValue !== '' && (
+              <Button size="sm" variant="ghost" onClick={() => setTargetValue('')}>
+                Clear
+              </Button>
             )}
-          </Section>
-
-          <Section title="Target file size">
-            <div className="field">
-              <label className="field-label" htmlFor={targetInputId}>
-                Expected size (optional)
-              </label>
-              <div className="target-size-row">
-                <input
-                  id={targetInputId}
-                  type="number"
-                  inputMode="decimal"
-                  min={0}
-                  step="any"
-                  placeholder="Default quality"
-                  value={targetValue}
-                  onChange={(e) => setTargetValue(e.target.value)}
-                />
-                <select
-                  aria-label="Target size unit"
-                  value={targetUnit}
-                  onChange={(e) => setTargetUnit(e.target.value as SizeUnit)}
-                >
-                  <option value="KB">KB</option>
-                  <option value="MB">MB</option>
-                </select>
-                {targetValue !== '' && (
-                  <Button size="sm" variant="ghost" onClick={() => setTargetValue('')}>
-                    Clear
-                  </Button>
-                )}
-              </div>
-              {parsedTarget.error ? (
-                <span className="field-hint error-text" role="alert">
-                  {parsedTarget.error}
-                </span>
-              ) : (
-                <span className="field-hint">
-                  Leave empty for default quality. Searches quality and complexity to land within ±10%.
-                </span>
-              )}
-            </div>
-            <div className="chip-row">
-              {TARGET_PRESETS.map((preset) => {
-                const active = targetValue === preset.value && targetUnit === preset.unit
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    aria-pressed={active}
-                    className={`chip chip-sm ${active ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setTargetValue(preset.value)
-                      setTargetUnit(preset.unit)
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                )
-              })}
-            </div>
-          </Section>
-        </div>
-      </aside>
+          </div>
+          {parsedTarget.error ? (
+            <p id={targetHintId} className="note error-text" role="alert">
+              {parsedTarget.error}
+            </p>
+          ) : (
+            <p id={targetHintId} className="note">
+              Leave empty for default quality. Searches quality and complexity to land within ±10%.
+            </p>
+          )}
+          <ChipGroup
+            aria-label="Target size presets"
+            columns="wrap"
+            size="sm"
+            options={TARGET_OPTIONS}
+            value={activeTarget}
+            onValueChange={(label) => {
+              const preset = TARGET_PRESETS.find((p) => p.label === label)
+              if (!preset) { return }
+              setTargetValue(preset.value)
+              setTargetUnit(preset.unit)
+            }}
+          />
+        </Section>
+      </SettingsDock>
 
       <main className="main">
         <div className="preview generate-preview">
           <div className="preview-bar">
             <span className="preview-title">
               Generated image
-              {filename && <span className="muted"> · {filename}</span>}
+              {filename && <span className="jt-muted"> · {filename}</span>}
             </span>
-            {running && <span className="spinner" aria-label="Generating image" />}
+            {running && <Spinner label="Generating image" />}
             <span className="spacer" />
-            <div className="segmented segmented-sm" role="radiogroup" aria-label="Zoom">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={zoom === 'fit'}
-                className={zoom === 'fit' ? 'is-active' : ''}
-                onClick={() => setZoom('fit')}
-              >
-                Fit
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={zoom === 'actual'}
-                className={zoom === 'actual' ? 'is-active' : ''}
-                onClick={() => setZoom('actual')}
-              >
-                1:1
-              </button>
-            </div>
+            <SegmentedControl size="sm" aria-label="Zoom" value={zoom} options={ZOOM_OPTIONS} onValueChange={setZoom} />
             <Button size="sm" variant="primary" disabled={!result || running} onClick={handleDownload}>
               Download
             </Button>
@@ -482,14 +413,14 @@ export default function GeneratePage() {
               <canvas ref={canvasRef} className="preview-canvas preview-canvas-after" hidden={!ready} />
               {error && <div className="preview-message error-text">Failed to generate: {error}</div>}
               {!ready && !error && (
-                <div className="preview-message muted">
+                <div className="preview-message jt-muted">
                   {running ? 'Generating image…' : cancelled ? 'Generation cancelled. Click Generate to run again.' : 'Adjust settings to generate an image.'}
                 </div>
               )}
             </div>
           </div>
 
-          <div className={`preview-stats num ${updating ? 'is-updating' : ''}`}>
+          <div className={`preview-stats jt-num ${updating ? 'is-updating' : ''}`}>
             {result ? (
               <>
                 <span>
@@ -502,7 +433,7 @@ export default function GeneratePage() {
                   {result.targetBytes !== null && (
                     <>
                       {' '}
-                      <span className="muted">/ target {formatBytes(result.targetBytes)}</span>{' '}
+                      <span className="jt-muted">/ target {formatBytes(result.targetBytes)}</span>{' '}
                       <span className={result.status === 'matched' ? 'good' : 'bad'}>
                         {formatDelta(result.targetBytes, result.bytes.byteLength)}
                       </span>
@@ -510,14 +441,14 @@ export default function GeneratePage() {
                   )}
                 </span>
                 {result.targetBytes !== null && (
-                  <span className="muted">
+                  <span className="jt-muted">
                     {result.attempts} {result.attempts === 1 ? 'attempt' : 'attempts'}
                   </span>
                 )}
-                <span className="muted">{formatDuration(result.ms)}</span>
+                <span className="jt-muted">{formatDuration(result.ms)}</span>
               </>
             ) : (
-              <span className="muted">
+              <span className="jt-muted">
                 {running ? 'Working…' : canGenerate ? 'Ready to generate' : 'Fix settings to generate'}
               </span>
             )}
@@ -525,26 +456,21 @@ export default function GeneratePage() {
         </div>
       </main>
 
-      <div className="run-bar">
+      <Glass level="chrome" className="run-bar">
         {running ? (
           <>
-            <div
-              className={`progress ${progress ? '' : 'is-indeterminate'}`}
-              role="progressbar"
+            <Progress
               aria-label="Generating image"
-              aria-valuemin={0}
-              aria-valuemax={progress?.maxAttempts ?? 1}
-              aria-valuenow={progress?.attempt ?? 0}
-            >
-              <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-            </div>
-            <div className="run-stats num" role="status" aria-live="polite">
+              value={progress ? progress.attempt : null}
+              max={progress?.maxAttempts ?? 1}
+            />
+            <div className="run-stats jt-num" role="status" aria-live="polite">
               {progress && parsedTarget.bytes !== null ? (
                 <>
                   <span>
                     <strong>Attempt {progress.attempt}</strong> of {progress.maxAttempts} · {formatBytes(progress.size)}
                   </span>
-                  <span className="muted">
+                  <span className="jt-muted">
                     Target {formatBytes(parsedTarget.bytes)} · tuning {progress.phase}
                   </span>
                 </>
@@ -553,7 +479,7 @@ export default function GeneratePage() {
                   <span>
                     Generating {width}×{height} {formatInfo.label}…
                   </span>
-                  <span className="muted">Running locally in a worker</span>
+                  <span className="jt-muted">Running locally in a worker</span>
                 </>
               )}
             </div>
@@ -580,7 +506,7 @@ export default function GeneratePage() {
             </Button>
           </>
         )}
-      </div>
+      </Glass>
     </div>
   )
 }

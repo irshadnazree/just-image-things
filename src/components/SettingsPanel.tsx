@@ -1,19 +1,92 @@
-import { Button } from '@irshadnazree/just-things-ui'
+import {
+  Button,
+  ChipGroup,
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+  Field,
+  Input,
+  NumberField,
+  SegmentedControl,
+  Select,
+  Slider,
+  Switch,
+} from '@irshadnazree/just-things-ui'
 import { useMemo, useRef, useState } from 'react'
 import { useStore } from '../app/store'
 import { autoWorkerCount } from '../app/pool'
 import { supportsFolderOutput } from '../app/sinks'
+import { INTEGER_FORMAT, onInteger } from '../app/number-field'
 import { FORMAT_BY_ID } from '../lib/formats'
 import type { EncodableFormat, LossyFormat } from '../lib/formats'
 import { NAME_TOKENS, renderName } from '../lib/naming'
 import { BUILTIN_PRESETS, EFFORT_RANGE, ICO_SIZES } from '../lib/settings'
 import type { ResizeMode, Settings } from '../lib/settings'
-import { Field, NumberInput, Section, Segmented, Slider, Toggle } from './controls'
+import { Section } from './controls'
 
 const LOSSY: Array<LossyFormat> = ['jpeg', 'webp', 'avif', 'jxl']
 const FORMAT_ORDER: Array<EncodableFormat | 'original'> = ['webp', 'avif', 'jpeg', 'png', 'jxl', 'gif', 'tiff', 'bmp', 'ico', 'qoi', 'original']
 const isLossy = (f: Settings['format']): f is LossyFormat => (LOSSY as Array<string>).includes(f)
 const hasEffort = (f: Settings['format']): f is keyof Settings['effort'] => f in EFFORT_RANGE
+const FORMAT_OPTIONS = FORMAT_ORDER.map((id) =>
+  id === 'original'
+    ? { value: id, label: 'Same as input', span: 2 as const }
+    : { value: id, label: FORMAT_BY_ID[id].label },
+)
+const ICO_SIZE_OPTIONS = ICO_SIZES.map((size) => ({ value: size, label: String(size) }))
+
+const useRunLocksControls = () => useStore((st) => st.running)
+
+function SavePresetDialog({
+  open,
+  onOpenChange,
+  onSave,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onSave: (name: string) => void
+}) {
+  const [name, setName] = useState('')
+  const trimmed = name.trim()
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next)
+        if (!next) { setName('') }
+      }}
+    >
+      <DialogContent>
+        <DialogTitle>Save preset</DialogTitle>
+        <form
+          className="dialog-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!trimmed) { return }
+            onSave(trimmed)
+            onOpenChange(false)
+            setName('')
+          }}
+        >
+          <DialogBody>
+            <Field label="Name" description="Saves the current settings on this device.">
+              <Input value={name} placeholder="Blog images" onChange={(e) => setName(e.target.value)} />
+            </Field>
+          </DialogBody>
+          <DialogFooter>
+            <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
+            <Button type="submit" variant="primary" disabled={!trimmed}>
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 function PresetBar() {
   const presets = useStore((s) => s.presets)
@@ -21,12 +94,14 @@ function PresetBar() {
   const savePreset = useStore((s) => s.savePreset)
   const deletePreset = useStore((s) => s.deletePreset)
   const [value, setValue] = useState('')
+  const [naming, setNaming] = useState(false)
   const all = [...BUILTIN_PRESETS, ...presets]
   const selected = all.find((p) => p.id === value)
 
   return (
     <div className="preset-bar">
-      <select
+      <Select
+        className="preset-select"
         aria-label="Presets"
         value={value}
         onChange={(e) => {
@@ -52,7 +127,7 @@ function PresetBar() {
             ))}
           </optgroup>
         )}
-      </select>
+      </Select>
       {selected && !selected.builtin ? (
         <Button
           variant="ghost"
@@ -64,16 +139,11 @@ function PresetBar() {
           Delete preset
         </Button>
       ) : (
-        <Button
-          variant="ghost"
-          onClick={() => {
-            const name = prompt('Name this preset')
-            if (name?.trim()) { savePreset(name.trim()) }
-          }}
-        >
+        <Button variant="ghost" onClick={() => setNaming(true)}>
           Save preset
         </Button>
       )}
+      <SavePresetDialog open={naming} onOpenChange={setNaming} onSave={savePreset} />
     </div>
   )
 }
@@ -84,23 +154,17 @@ function FormatSection() {
   const f = s.format
   const info = f === 'original' ? null : FORMAT_BY_ID[f]
   const lossless = (f === 'webp' || f === 'avif' || f === 'jxl') && s.lossless[f]
+  const locked = useRunLocksControls()
 
   return (
     <Section title="Format">
-      <div className="format-grid" role="radiogroup" aria-label="Output format">
-        {FORMAT_ORDER.map((id) => (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={f === id}
-            className={`chip ${f === id ? 'is-active' : ''} ${id === 'original' ? 'chip-wide' : ''}`}
-            onClick={() => update((d) => void (d.format = id))}
-          >
-            {id === 'original' ? 'Same as input' : FORMAT_BY_ID[id].label}
-          </button>
-        ))}
-      </div>
+      <ChipGroup
+        aria-label="Output format"
+        options={FORMAT_OPTIONS}
+        value={f}
+        disabled={locked}
+        onValueChange={(id) => update((d) => void (d.format = id))}
+      />
       {f === 'original' && <p className="note">Each file keeps its format. HEIC becomes JPEG and SVG becomes PNG.</p>}
       {info?.note && <p className="note">{info.note}</p>}
 
@@ -112,7 +176,8 @@ function FormatSection() {
             value={s.quality[lf]}
             min={1}
             max={100}
-            onChange={(v) => update((d) => void (d.quality[lf] = v))}
+            disabled={locked}
+            onValueChange={(v) => update((d) => void (d.quality[lf] = v))}
           />
         ))}
 
@@ -122,41 +187,51 @@ function FormatSection() {
           value={s.quality[f]}
           min={1}
           max={100}
-          onChange={(v) => update((d) => void (d.quality[f] = v))}
+          disabled={locked}
+          onValueChange={(v) => update((d) => void (d.quality[f] = v))}
         />
       )}
       {(f === 'webp' || f === 'avif' || f === 'jxl') && (
-        <Toggle label="Lossless" checked={s.lossless[f]} onChange={(v) => update((d) => void (d.lossless[f] = v))} />
+        <Switch
+          label="Lossless"
+          checked={s.lossless[f]}
+          disabled={locked}
+          onCheckedChange={(v) => update((d) => void (d.lossless[f] = v))}
+        />
       )}
       {hasEffort(f) && (
-        <Slider
-          label={f === 'png' ? 'Optimisation' : 'Effort'}
-          value={s.effort[f]}
-          min={EFFORT_RANGE[f].min}
-          max={EFFORT_RANGE[f].max}
-          hint={EFFORT_RANGE[f].hint}
-          onChange={(v) => update((d) => void (d.effort[f] = v))}
-        />
+        <Field description={EFFORT_RANGE[f].hint}>
+          <Slider
+            label={f === 'png' ? 'Optimisation' : 'Effort'}
+            value={s.effort[f]}
+            min={EFFORT_RANGE[f].min}
+            max={EFFORT_RANGE[f].max}
+            disabled={locked}
+            onValueChange={(v) => update((d) => void (d.effort[f] = v))}
+          />
+        </Field>
       )}
       {f === 'jpeg' && (
         <>
-          <Toggle
+          <Switch
             label="Progressive"
             checked={s.jpeg.progressive}
-            onChange={(v) => update((d) => void (d.jpeg.progressive = v))}
+            disabled={locked}
+            onCheckedChange={(v) => update((d) => void (d.jpeg.progressive = v))}
           />
-          <Field label="Fill for transparent areas">
+          <label className="jt-field">
+            <span className="jt-field__label">Fill for transparent areas</span>
             <input
               type="color"
               value={s.jpeg.background}
               onChange={(e) => update((d) => void (d.jpeg.background = e.target.value))}
             />
-          </Field>
+          </label>
         </>
       )}
       {(f === 'png' || f === 'gif') && (
-        <Field label="Colours" hint={f === 'png' ? 'Fewer colours = much smaller files, like pngquant' : undefined}>
-          <select
+        <Field label="Colours" description={f === 'png' ? 'Fewer colours = much smaller files, like pngquant' : undefined}>
+          <Select
             value={f === 'png' ? s.png.colors : s.gif.colors}
             onChange={(e) =>
               update((d) => {
@@ -174,32 +249,24 @@ function FormatSection() {
                 {n}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
       )}
       {f === 'ico' && (
         <Field label="Icon sizes">
-          <div className="chip-row">
-            {ICO_SIZES.map((size) => {
-              const on = s.ico.sizes.includes(size)
-              return (
-                <button
-                  key={size}
-                  type="button"
-                  aria-pressed={on}
-                  className={`chip chip-sm ${on ? 'is-active' : ''}`}
-                  onClick={() =>
-                    update((d) => {
-                      d.ico.sizes = on ? d.ico.sizes.filter((x) => x !== size) : [...d.ico.sizes, size].sort((a, b) => a - b)
-                      if (!d.ico.sizes.length) { d.ico.sizes = [size] }
-                    })
-                  }
-                >
-                  {size}
-                </button>
-              )
-            })}
-          </div>
+          <ChipGroup
+            mode="multiple"
+            columns="wrap"
+            size="sm"
+            options={ICO_SIZE_OPTIONS}
+            value={s.ico.sizes}
+            disabled={locked}
+            onValueChange={(sizes) =>
+              update((d) => {
+                if (sizes.length) { d.ico.sizes = [...sizes].sort((a, b) => a - b) }
+              })
+            }
+          />
         </Field>
       )}
     </Section>
@@ -219,6 +286,7 @@ function ResizeSection() {
   const r = useStore((st) => st.settings.resize)
   const isIco = useStore((st) => st.settings.format === 'ico')
   const update = useStore((st) => st.update)
+  const locked = useRunLocksControls()
   const set = <K extends keyof Settings['resize']>(key: K, v: Settings['resize'][K]) =>
     update((d) => void (d.resize[key] = v))
 
@@ -228,46 +296,83 @@ function ResizeSection() {
         <p className="note">Icons are sized by the icon sizes above.</p>
       ) : (
         <>
-          <select aria-label="Resize mode" value={r.mode} onChange={(e) => set('mode', e.target.value as ResizeMode)}>
+          <Select aria-label="Resize mode" value={r.mode} onChange={(e) => set('mode', e.target.value as ResizeMode)}>
             {RESIZE_MODES.map((m) => (
               <option key={m.value} value={m.value}>
                 {m.label}
               </option>
             ))}
-          </select>
+          </Select>
           {r.mode !== 'none' && (
             <div className="inline-fields">
               {r.mode === 'longEdge' && (
-                <NumberInput label="Longest edge" value={r.longEdge} onChange={(v) => set('longEdge', v)} suffix="px" />
+                <NumberField
+                  aria-label="Longest edge"
+                  value={r.longEdge}
+                  min={1}
+                  max={100_000}
+                  format={INTEGER_FORMAT}
+                  suffix="px"
+                  disabled={locked}
+                  onValueChange={onInteger((v) => set('longEdge', v))}
+                />
               )}
               {(r.mode === 'maxWidth' || r.mode === 'fit') && (
-                <NumberInput label="Width" value={r.width} onChange={(v) => set('width', v)} suffix="px wide" />
+                <NumberField
+                  aria-label="Width"
+                  value={r.width}
+                  min={1}
+                  max={100_000}
+                  format={INTEGER_FORMAT}
+                  suffix="px wide"
+                  disabled={locked}
+                  onValueChange={onInteger((v) => set('width', v))}
+                />
               )}
               {r.mode === 'fit' && <span className="times">×</span>}
               {(r.mode === 'maxHeight' || r.mode === 'fit') && (
-                <NumberInput label="Height" value={r.height} onChange={(v) => set('height', v)} suffix="px tall" />
+                <NumberField
+                  aria-label="Height"
+                  value={r.height}
+                  min={1}
+                  max={100_000}
+                  format={INTEGER_FORMAT}
+                  suffix="px tall"
+                  disabled={locked}
+                  onValueChange={onInteger((v) => set('height', v))}
+                />
               )}
               {r.mode === 'percent' && (
-                <NumberInput label="Percent" value={r.percent} max={1000} onChange={(v) => set('percent', v)} suffix="%" />
+                <NumberField
+                  aria-label="Percent"
+                  value={r.percent}
+                  min={1}
+                  max={1000}
+                  format={INTEGER_FORMAT}
+                  suffix="%"
+                  disabled={locked}
+                  onValueChange={onInteger((v) => set('percent', v))}
+                />
               )}
             </div>
           )}
           {r.mode !== 'none' && r.mode !== 'percent' && (
-            <Toggle
+            <Switch
               label="Allow upscaling"
-              hint="Off: smaller images are left alone"
+              description="Off: smaller images are left alone"
               checked={r.allowUpscale}
-              onChange={(v) => set('allowUpscale', v)}
+              disabled={locked}
+              onCheckedChange={(v) => set('allowUpscale', v)}
             />
           )}
           {r.mode !== 'none' && (
             <Field label="Filter">
-              <select value={r.method} onChange={(e) => set('method', e.target.value as Settings['resize']['method'])}>
+              <Select value={r.method} onChange={(e) => set('method', e.target.value as Settings['resize']['method'])}>
                 <option value="lanczos3">Lanczos (sharp)</option>
                 <option value="mitchell">Mitchell (balanced)</option>
                 <option value="catrom">Catmull-Rom</option>
                 <option value="triangle">Bilinear (soft)</option>
-              </select>
+              </Select>
             </Field>
           )}
         </>
@@ -283,6 +388,7 @@ function RenameSection() {
   const format = useStore((st) => st.settings.format)
   const sample = useStore((st) => st.items.find((i) => i.id === st.selectedId) ?? st.items[0])
   const update = useStore((st) => st.update)
+  const locked = useRunLocksControls()
   const inputRef = useRef<HTMLInputElement>(null)
 
   const example = useMemo(() => {
@@ -313,9 +419,9 @@ function RenameSection() {
 
   return (
     <Section title="Rename">
-      <input
+      <Input
         ref={inputRef}
-        className="mono"
+        inputClassName="jt-mono"
         aria-label="Name template"
         value={rename.template}
         spellCheck={false}
@@ -323,19 +429,25 @@ function RenameSection() {
       />
       <div className="chip-row">
         {NAME_TOKENS.map((t) => (
-          <button key={t.token} type="button" className="chip chip-sm" title={t.label} onClick={() => insert(t.token)}>
+          <Button key={t.token} size="sm" title={t.label} onClick={() => insert(t.token)}>
             <code>{t.token}</code>
-          </button>
+          </Button>
         ))}
       </div>
       {/\{n(:\d+)?\}/.test(rename.template) && (
-        <div className="inline-fields">
-          <span className="field-label">Start at</span>
-          <NumberInput label="Start number" value={rename.startAt} min={0} onChange={(v) => update((d) => void (d.rename.startAt = v))} />
-        </div>
+        <Field label="Start at">
+          <NumberField
+            value={rename.startAt}
+            min={0}
+            max={100_000}
+            format={INTEGER_FORMAT}
+            disabled={locked}
+            onValueChange={onInteger((v) => update((d) => void (d.rename.startAt = v)))}
+          />
+        </Field>
       )}
       <p className="example">
-        <code className="muted">{example.original}</code>
+        <code className="jt-muted">{example.original}</code>
         <span aria-hidden> → </span>
         <code>{example.result}</code>
       </p>
@@ -346,24 +458,27 @@ function RenameSection() {
 function MetadataSection() {
   const m = useStore((st) => st.settings.metadata)
   const update = useStore((st) => st.update)
+  const locked = useRunLocksControls()
   return (
     <Section title="Metadata">
-      <Segmented
-        label="Metadata"
+      <SegmentedControl
+        aria-label="Metadata"
+        disabled={locked}
         value={m.keepExif ? 'keep' : 'strip'}
         options={[
           { value: 'strip', label: 'Strip all' },
           { value: 'keep', label: 'Keep EXIF' },
         ]}
-        onChange={(v) => update((d) => void (d.metadata.keepExif = v === 'keep'))}
+        onValueChange={(v) => update((d) => void (d.metadata.keepExif = v === 'keep'))}
       />
       {m.keepExif ? (
         <>
           <p className="note">Only works for JPEG to JPEG. Other outputs are always stripped.</p>
-          <Toggle
+          <Switch
             label="Remove location (GPS)"
             checked={m.stripGps}
-            onChange={(v) => update((d) => void (d.metadata.stripGps = v))}
+            disabled={locked}
+            onCheckedChange={(v) => update((d) => void (d.metadata.stripGps = v))}
           />
         </>
       ) : (
@@ -380,13 +495,15 @@ export function DestinationPicker() {
   const folder = useStore((st) => st.outputFolder)
   const chooseFolder = useStore((st) => st.chooseFolder)
   const update = useStore((st) => st.update)
+  const locked = useRunLocksControls()
   const set = (v: Settings['output']['destination']) => update((d) => void (d.output.destination = v))
 
   return (
     <div className="destination">
       <span className="destination-label">Save to</span>
-      <Segmented
-        label="Save to"
+      <SegmentedControl
+        aria-label="Save to"
+        disabled={locked}
         value={o.destination}
         options={[
           {
@@ -398,11 +515,11 @@ export function DestinationPicker() {
           { value: 'zip', label: 'ZIP' },
           { value: 'files', label: 'Downloads' },
         ]}
-        onChange={set}
+        onValueChange={set}
       />
       {o.destination === 'folder' ? (
         <div className="folder-row">
-          <span className={folder ? undefined : 'muted'}>
+          <span className={folder ? undefined : 'jt-muted'}>
             {folder ? `Into “${folder.name}”` : 'Asks when you convert'}
           </span>
           <Button size="sm" variant="ghost" onClick={() => void chooseFolder()}>
@@ -422,6 +539,7 @@ function OutputSection() {
   const o = useStore((st) => st.settings.output)
   const workers = useStore((st) => st.settings.workers)
   const update = useStore((st) => st.update)
+  const locked = useRunLocksControls()
   const set = <K extends keyof Settings['output']>(key: K, v: Settings['output'][K]) =>
     update((d) => void (d.output[key] = v))
   const auto = autoWorkerCount()
@@ -433,32 +551,38 @@ function OutputSection() {
         <DestinationPicker />
       </div>
       {o.destination !== 'files' && (
-        <Toggle label="Keep subfolders" checked={o.keepStructure} onChange={(v) => set('keepStructure', v)} />
+        <Switch
+          label="Keep subfolders"
+          checked={o.keepStructure}
+          disabled={locked}
+          onCheckedChange={(v) => set('keepStructure', v)}
+        />
       )}
-      <Toggle
+      <Switch
         label="Keep original if smaller"
-        hint="Same format, same size, and re-encoding didn't help"
+        description="Same format, same size, and re-encoding didn't help"
         checked={o.skipIfLarger}
-        onChange={(v) => set('skipIfLarger', v)}
+        disabled={locked}
+        onCheckedChange={(v) => set('skipIfLarger', v)}
       />
       {o.destination === 'folder' && (
         <Field label="If a file already exists">
-          <select value={o.conflict} onChange={(e) => set('conflict', e.target.value as Settings['output']['conflict'])}>
+          <Select value={o.conflict} onChange={(e) => set('conflict', e.target.value as Settings['output']['conflict'])}>
             <option value="rename">Add a number</option>
             <option value="overwrite">Overwrite it</option>
             <option value="skip">Skip</option>
-          </select>
+          </Select>
         </Field>
       )}
-      <Field label="Parallel workers" hint={`This device reports ${cores} cores. Lowers itself if memory runs out.`}>
-        <select value={workers} onChange={(e) => update((d) => void (d.workers = Number(e.target.value)))}>
+      <Field label="Parallel workers" description={`This device reports ${cores} cores. Lowers itself if memory runs out.`}>
+        <Select value={workers} onChange={(e) => update((d) => void (d.workers = Number(e.target.value)))}>
           <option value={0}>Auto ({auto})</option>
           {Array.from({ length: Math.min(cores, 16) }, (_, i) => i + 1).map((n) => (
             <option key={n} value={n}>
               {n}
             </option>
           ))}
-        </select>
+        </Select>
       </Field>
     </Section>
   )
@@ -466,16 +590,9 @@ function OutputSection() {
 
 export function SettingsPanel() {
   const running = useStore((s) => s.running)
-  const setOpen = useStore((s) => s.setSettingsOpen)
   const fromLink = useStore((s) => s.linkSettings !== null)
   return (
-    <div className="settings" id="settings">
-      <div className="sheet-head">
-        <h2>Settings</h2>
-        <Button variant="primary" onClick={() => setOpen(false)}>
-          Done
-        </Button>
-      </div>
+    <>
       {running && <p className="note locked-note">Settings are locked while converting.</p>}
       {fromLink && <p className="note">Using settings from the link. They apply to this visit only.</p>}
       <PresetBar />
@@ -486,6 +603,6 @@ export function SettingsPanel() {
         <MetadataSection />
         <OutputSection />
       </fieldset>
-    </div>
+    </>
   )
 }

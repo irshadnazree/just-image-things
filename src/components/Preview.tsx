@@ -1,4 +1,4 @@
-import { Button } from '@irshadnazree/just-things-ui'
+import { Button, Glass, SegmentedControl, Spinner } from '@irshadnazree/just-things-ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PreviewRunner } from '../app/preview'
 import { useStore } from '../app/store'
@@ -8,6 +8,12 @@ import { formatBytes, formatDelta, formatDuration } from '../lib/format-bytes'
 import type { PreviewResult } from '../worker/protocol'
 
 type Meta = Omit<PreviewResult, 'before' | 'after' | 'type'>
+type Zoom = 'fit' | 'actual'
+
+const ZOOM_OPTIONS: Array<{ value: Zoom; label: string }> = [
+  { value: 'fit', label: 'Fit' },
+  { value: 'actual', label: '1:1' },
+]
 
 function draw(canvas: HTMLCanvasElement | null, bitmap: ImageBitmap) {
   const ctx = canvas?.getContext('bitmaprenderer')
@@ -32,7 +38,7 @@ export function Preview() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pos, setPos] = useState(50)
-  const [zoom, setZoom] = useState<'fit' | 'actual'>('fit')
+  const [zoom, setZoom] = useState<Zoom>('fit')
   const [collapsed, setCollapsed] = useState(false)
 
   useEffect(() => () => runner.dispose(), [runner])
@@ -114,19 +120,18 @@ export function Preview() {
       <div className="preview-bar">
         <span className="preview-title">
           Preview
-          {item && <span className="muted"> · {item.file.name}</span>}
+          {item && <span className="jt-muted"> · {item.file.name}</span>}
         </span>
-        {loading && <span className="spinner" aria-label="Rendering preview" />}
+        {loading && <Spinner label="Rendering preview" />}
         <span className="spacer" />
         {!collapsed && (
-          <div className="segmented segmented-sm" role="radiogroup" aria-label="Zoom">
-            <button type="button" role="radio" aria-checked={zoom === 'fit'} className={zoom === 'fit' ? 'is-active' : ''} onClick={() => setZoom('fit')}>
-              Fit
-            </button>
-            <button type="button" role="radio" aria-checked={zoom === 'actual'} className={zoom === 'actual' ? 'is-active' : ''} onClick={() => setZoom('actual')}>
-              1:1
-            </button>
-          </div>
+          <SegmentedControl
+            size="sm"
+            aria-label="Zoom"
+            value={zoom}
+            options={ZOOM_OPTIONS}
+            onValueChange={setZoom}
+          />
         )}
         <Button size="sm" variant="ghost" onClick={() => setCollapsed((c) => !c)} aria-expanded={!collapsed}>
           {collapsed ? 'Show' : 'Hide'}
@@ -175,40 +180,44 @@ export function Preview() {
               )}
               {ready && (
                 <>
-                  <span className="corner corner-left">Original</span>
-                  <span className="corner corner-right">{updating ? updatingLabel : outLabel}</span>
+                  <Glass level="overlay" render={<span />} className="corner corner-left">
+                    Original
+                  </Glass>
+                  <Glass level="overlay" render={<span />} className="corner corner-right">
+                    {updating ? updatingLabel : outLabel}
+                  </Glass>
                 </>
               )}
               {error && <div className="preview-message error-text">Can’t preview: {error}</div>}
-              {!item && <div className="preview-message muted">Select an image to preview</div>}
+              {!item && <div className="preview-message jt-muted">Select an image to preview</div>}
             </div>
           </div>
-          <div className={`preview-stats num ${updating ? 'is-updating' : ''}`}>
+          <div className={`preview-stats jt-num ${updating ? 'is-updating' : ''}`}>
             {ready && item ? (
               <>
                 <span>
-                  <span className="muted">Original </span>
+                  <span className="jt-muted">Original </span>
                   {INPUT_LABELS[meta.inputFormat]} · {meta.sourceWidth}×{meta.sourceHeight} · {formatBytes(item.file.size)}
                 </span>
                 <span className="arrow" aria-hidden>→</span>
                 {updating ? (
                   <span>
-                    <span className="muted">Output </span>
+                    <span className="jt-muted">Output </span>
                     {target ?? 'new settings'} · rendering…
                   </span>
                 ) : (
                   <>
                     <span>
-                      <span className="muted">Output </span>
+                      <span className="jt-muted">Output </span>
                       {outLabel} · {meta.width}×{meta.height} · <strong>{formatBytes(meta.size)}</strong>{' '}
                       <span className={meta.size < item.file.size ? 'good' : 'bad'}>{formatDelta(item.file.size, meta.size)}</span>
                     </span>
-                    <span className="muted">{formatDuration(meta.ms)}</span>
+                    <span className="jt-muted">{formatDuration(meta.ms)}</span>
                   </>
                 )}
               </>
             ) : (
-              <span className="muted">{item ? 'Rendering…' : ''}</span>
+              <span className="jt-muted">{item ? 'Rendering…' : ''}</span>
             )}
           </div>
         </>

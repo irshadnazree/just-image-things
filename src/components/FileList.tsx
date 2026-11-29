@@ -1,4 +1,4 @@
-import { Button } from '@irshadnazree/just-things-ui'
+import { Button, Spinner, Tag } from '@irshadnazree/just-things-ui'
 import { useEffect, useRef, useState } from 'react'
 import { useFreshStats, useStore } from '../app/store'
 import type { Item } from '../app/store'
@@ -19,7 +19,7 @@ const STATUS_LABEL: Record<Item['status'], string> = {
 }
 
 function StatusIcon({ status }: { status: Item['status'] }) {
-  if (status === 'processing') { return <span className="spinner" /> }
+  if (status === 'processing') { return <Spinner /> }
   if (status === 'done') {
     return (
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -73,34 +73,36 @@ function Row({ item, selected, onSelect, onRemove, running, showFormat, stale }:
         <StatusIcon status={item.status} />
       </span>
       <span className="row-name">
-        {dir && <span className="muted">{dir}</span>}
+        {dir && <span className="jt-muted">{dir}</span>}
         {name}
       </span>
       <span className="row-fmt">{inFmt ? INPUT_LABELS[inFmt] : ''}</span>
-      <span className="row-size num">{formatBytes(item.file.size)}</span>
-      <span className="row-out num">
+      <span className="row-size jt-num">{formatBytes(item.file.size)}</span>
+      <span className="row-out jt-num">
         {item.status === 'error' ? (
           <span className="error-text">{item.error}</span>
         ) : item.status === 'skipped' ? (
-          <span className="muted">Skipped, already exists</span>
+          <span className="jt-muted">Skipped, already exists</span>
         ) : outSize !== undefined ? (
           <>
-            {showFormat && item.outFormat && <span className="tag">{FORMAT_BY_ID[item.outFormat].label}</span>}
+            {showFormat && item.outFormat && <Tag>{FORMAT_BY_ID[item.outFormat].label}</Tag>}
             {formatBytes(outSize)}
             <span className={`delta ${smaller ? 'good' : 'bad'}`}>
               {item.kept ? 'kept' : formatDelta(item.file.size, outSize)}
             </span>
           </>
         ) : item.status === 'processing' ? (
-          <span className="muted">Converting…</span>
+          <span className="jt-muted">Converting…</span>
         ) : item.status === 'queued' ? (
-          <span className="muted">Queued</span>
+          <span className="jt-muted">Queued</span>
         ) : (
-          <span className="muted">Ready</span>
+          <span className="jt-muted">Ready</span>
         )}
       </span>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
         className="row-remove"
         aria-label={`Remove ${name}`}
         disabled={running}
@@ -110,7 +112,7 @@ function Row({ item, selected, onSelect, onRemove, running, showFormat, stale }:
         }}
       >
         ×
-      </button>
+      </Button>
     </div>
   )
 }
@@ -142,7 +144,7 @@ function ResultBand() {
   const where = notice ?? (destination === 'files' || stats.total === 1 ? 'Sent to your downloads' : null)
 
   return (
-    <div className="result-band num" role="status">
+    <div className="result-band jt-num" role="status">
       {stats.bytesIn > 0 && (
         <span className={`result-big ${smaller ? 'good' : 'bad'}`}>{formatDelta(stats.bytesIn, stats.bytesOut)}</span>
       )}
@@ -154,7 +156,7 @@ function ResultBand() {
           {formatBytes(stats.bytesIn)} → {formatBytes(stats.bytesOut)}
           {stats.failed > 0 && <span className="error-text"> · {stats.failed} failed</span>}
         </span>
-        <span className="muted">
+        <span className="jt-muted">
           {stats.finishedAt !== undefined && formatDuration(stats.finishedAt - stats.startedAt)}
           {where && ` · ${where}`}
         </span>
@@ -206,9 +208,9 @@ export function FileList() {
     <div className="file-list">
       <ResultBand />
       <div className="list-toolbar">
-        <span className="num list-count">
+        <span className="jt-num list-count">
           <strong>{items.length.toLocaleString()}</strong> {items.length === 1 ? 'image' : 'images'}
-          <span className="muted"> · {formatBytes(totalSize)}</span>
+          <span className="jt-muted"> · {formatBytes(totalSize)}</span>
         </span>
         <span className="spacer" />
         <AddButtons compact disabled={running} />

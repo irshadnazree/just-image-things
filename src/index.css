@@ -1,8 +1,7 @@
 /*
- * Theme and tokens come from just-things-ui (imported before this file in main.tsx).
- * The app sets only its accent. The legacy names below map onto the package tokens so the
- * controls not yet migrated follow the same theme (system, or data-theme from ThemeToggle).
- * New CSS should use the --jt-* tokens directly.
+ * Theme, tokens and every control come from just-things-ui (imported before this file in
+ * main.tsx). This file sets the accent and arranges the page; colours, type, spacing and
+ * layers use the --jt-* tokens.
  */
 :root {
   /*
@@ -18,24 +17,9 @@
   );
   --jt-focus-color: var(--jt-accent-text);
 
-  --bg: var(--jt-base);
-  --panel: var(--jt-paper);
-  --panel-2: color-mix(in oklab, var(--jt-paper) 97%, var(--jt-ink));
-  --border: var(--jt-line);
-  --border-strong: var(--jt-line-strong);
-  --text: var(--jt-ink);
-  --muted: var(--jt-ink-muted);
-  --accent: var(--jt-accent);
-  --accent-ink: var(--jt-accent-ink);
-  --accent-soft: var(--jt-accent-soft);
-  --good: var(--jt-good);
-  --bad: var(--jt-bad);
+  /* Transparency checkerboard behind previews. */
   --checker-a: light-dark(#ececea, #1d1f23);
   --checker-b: light-dark(#ffffff, #25282d);
-  --shadow: 0 1px 2px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.4)), 0 4px 16px light-dark(rgb(0 0 0 / 0.04), transparent);
-  --radius: 8px;
-  --sans: var(--jt-font-sans);
-  --mono: var(--jt-font-mono);
 }
 
 * {
@@ -50,9 +34,11 @@ body,
 }
 
 body {
-  background: var(--bg);
-  color: var(--text);
-  font: 15px/1.5 var(--sans);
+  background: var(--jt-base);
+  color: var(--jt-ink);
+  font-family: var(--jt-font-sans);
+  font-size: var(--jt-text-base);
+  line-height: var(--jt-leading);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -63,30 +49,18 @@ select {
   color: inherit;
 }
 
-.mono,
 code {
-  font-family: var(--mono);
-}
-code {
+  font-family: var(--jt-font-mono);
   font-size: inherit;
 }
-.num {
-  font-variant-numeric: tabular-nums;
-}
-.muted {
-  color: var(--muted);
-}
-.small {
-  font-size: 13px;
-}
 .good {
-  color: var(--good);
+  color: var(--jt-good);
 }
 .bad {
-  color: var(--bad);
+  color: var(--jt-bad);
 }
 .error-text {
-  color: var(--bad);
+  color: var(--jt-bad);
 }
 .spacer {
   flex: 1;
@@ -120,7 +94,7 @@ code {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--panel);
+  background: var(--jt-paper);
 }
 
 .main {
@@ -154,46 +128,16 @@ code {
     flex: 1 0 auto;
     min-height: 70vh;
   }
-  .sidebar {
-    display: none;
-  }
-  .sidebar.is-open {
-    display: flex;
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-  }
-  .sidebar.is-open .settings {
-    padding-bottom: calc(24px + env(safe-area-inset-bottom));
-  }
-  .sidebar.is-open .sheet-head {
-    position: sticky;
-    top: -14px;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: -14px -16px 4px;
-    padding: 12px 16px;
-    background: var(--panel);
-  }
-  .sidebar.is-open .sheet-head h2 {
-    margin: 0;
-    font-size: 17px;
-  }
   .run-bar {
     order: 3;
     position: sticky;
     bottom: 0;
-    z-index: 10;
+    z-index: var(--jt-z-header);
     padding-bottom: calc(14px + env(safe-area-inset-bottom));
   }
   .run-bar.is-empty {
     display: none;
   }
-}
-html.sheet-open {
-  overflow: hidden;
 }
 
 /* ---------- settings ---------- */
@@ -201,7 +145,13 @@ html.sheet-open {
 .settings {
   flex: 1;
   overflow-y: auto;
-  padding: 14px 16px 8px;
+  padding: var(--jt-space-3) var(--jt-space-4) var(--jt-space-2);
+}
+/* In the phone sheet, the sheet itself scrolls and pads. */
+.settings-sheet .settings {
+  flex: none;
+  overflow: visible;
+  padding: 0;
 }
 
 .settings-fields {
@@ -216,7 +166,7 @@ html.sheet-open {
   gap: 8px;
   margin-bottom: 6px;
 }
-.preset-bar select {
+.preset-select {
   flex: 1;
 }
 
@@ -228,12 +178,7 @@ html.sheet-open {
   align-items: center;
   margin-bottom: 10px;
 }
-.section-head h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--text);
-}
+
 .section-body {
   display: flex;
   flex-direction: column;
@@ -242,84 +187,24 @@ html.sheet-open {
 
 .note {
   margin: 0;
-  font-size: 13px;
-  color: var(--muted);
+  font-size: var(--jt-text-md);
+  color: var(--jt-ink-muted);
 }
 
-.format-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-}
-
-.chip {
-  border: 1px solid var(--border);
-  background: var(--panel-2);
-  border-radius: 6px;
-  padding: 6px 4px;
-  font-size: 13px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 0.12s, background 0.12s;
-}
-.chip:hover {
-  border-color: var(--border-strong);
-}
-.chip.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
-  font-weight: 600;
-}
-.chip-wide {
-  grid-column: span 2;
-}
-.chip-sm {
-  padding: 3px 8px;
-  font-size: 13px;
-}
 .chip-row {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
 }
 
-select,
-input[type='text'],
-input:not([type]),
-input[type='number'] {
-  width: 100%;
-  min-width: 0;
-  border: 1px solid var(--border);
-  background: var(--panel-2);
-  border-radius: 6px;
-  padding: 6px 8px;
-}
-select:hover,
-input:hover {
-  border-color: var(--border-strong);
-}
-
+/* No colour picker in just-things-ui yet, so the native one stays. */
 input[type='color'] {
   width: 44px;
-  height: 28px;
+  height: var(--jt-control-h-md);
   padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel-2);
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.field-label {
-  font-size: 13px;
-}
-.field-hint {
-  font-size: 13px;
-  color: var(--muted);
+  border: 1px solid var(--jt-control-border);
+  border-radius: var(--jt-radius-control);
+  background: var(--jt-control-bg);
 }
 
 .inline-fields {
@@ -328,169 +213,19 @@ input[type='color'] {
   gap: 8px;
 }
 .times {
-  color: var(--muted);
+  color: var(--jt-ink-muted);
 }
-
-.number-input {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--border);
-  background: var(--panel-2);
-  border-radius: 6px;
-  padding-right: 8px;
+.inline-fields > .jt-number-field {
   flex: 1;
   min-width: 0;
-}
-.number-input input {
-  border: 0;
-  background: transparent;
-  width: 100%;
-  font-variant-numeric: tabular-nums;
-}
-.number-input .suffix {
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.slider {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.slider-top {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13px;
-}
-.slider output {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-input[type='range'] {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 18px;
-  background: transparent;
-  margin: 0;
-}
-input[type='range']::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--border) var(--fill));
-}
-input[type='range']::-moz-range-track {
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--border) var(--fill));
-}
-input[type='range']::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
-  margin-top: -6px;
-  border-radius: 50%;
-  background: var(--panel);
-  border: 2px solid var(--accent);
-}
-input[type='range']::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--panel);
-  border: 2px solid var(--accent);
-}
-
-.toggle {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  position: relative;
-  cursor: pointer;
-  font-size: 13px;
-}
-.toggle input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-.toggle-track {
-  flex: none;
-  width: 30px;
-  height: 18px;
-  margin-top: 1px;
-  border-radius: 999px;
-  background: var(--border-strong);
-  position: relative;
-  transition: background 0.15s;
-}
-.toggle-track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.15s;
-}
-.toggle input:checked + .toggle-track {
-  background: var(--accent);
-}
-.toggle input:checked + .toggle-track::after {
-  transform: translateX(12px);
-}
-.toggle input:focus-visible + .toggle-track {
-  outline: 2px solid var(--jt-focus-color);
-  outline-offset: 2px;
-}
-.toggle-text {
-  display: flex;
-  flex-direction: column;
-}
-.toggle.is-disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.segmented {
-  display: flex;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--panel-2);
-}
-.segmented button {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  padding: 5px 8px;
-  border-radius: 5px;
-  font-size: 13px;
-  cursor: pointer;
-  color: var(--muted);
-}
-.segmented button.is-active {
-  background: var(--panel);
-  color: var(--text);
-  font-weight: 600;
-}
-.segmented button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.segmented-sm button {
-  padding: 2px 10px;
-  font-size: 13px;
 }
 
 .folder-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--jt-space-2);
+  font-size: var(--jt-text-md);
 }
 .folder-row > span {
   overflow: hidden;
@@ -500,8 +235,12 @@ input[type='range']::-moz-range-thumb {
 
 .example {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--jt-text-md);
   overflow-wrap: anywhere;
+}
+
+.dialog-form {
+  display: contents;
 }
 
 fieldset:disabled {
@@ -521,49 +260,24 @@ fieldset:disabled {
   grid-area: run;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 16px;
-  background: var(--panel-2);
-}
-
-.progress {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--border);
-  overflow: hidden;
-}
-.progress-fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.2s;
-}
-/* Until the first image finishes there is no rate to show, so the bar moves instead of sitting empty. */
-.progress.is-indeterminate .progress-fill {
-  width: 35% !important;
-  animation: indeterminate 1.2s ease-in-out infinite;
-}
-@keyframes indeterminate {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(290%);
-  }
+  gap: var(--jt-space-2);
+  padding: var(--jt-space-3) var(--jt-space-4) var(--jt-space-4);
+  border-width: 1px 0 0;
 }
 
 .run-stats {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 13px;
+  font-size: var(--jt-text-md);
 }
 /* Phones only: settings live in a sheet, so the bar says what will happen and opens it. */
 .run-settings {
   display: none;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--muted);
+  gap: var(--jt-space-2);
+  font-size: var(--jt-text-md);
+  color: var(--jt-ink-muted);
 }
 .run-settings-text {
   flex: 1;
@@ -587,11 +301,8 @@ fieldset:disabled {
 }
 
 .destination-label {
-  font-size: 13px;
-  font-weight: 650;
-}
-.destination .note {
-  font-size: 13px;
+  font-size: var(--jt-text-sm);
+  font-weight: var(--jt-weight-control);
 }
 /* On wide screens the run bar carries the destination, so the panel doesn't repeat it. */
 .dest-in-panel {
@@ -615,14 +326,10 @@ fieldset:disabled {
   margin: 0 0 10px;
 }
 
-.sheet-head {
-  display: none;
-}
-
 .notice {
   margin: 0;
-  font-size: 13px;
-  color: var(--muted);
+  font-size: var(--jt-text-md);
+  color: var(--jt-ink-muted);
 }
 
 /* ---------- empty state ---------- */
@@ -633,45 +340,15 @@ fieldset:disabled {
   padding: 0 18px 18px;
 }
 /* The whole pane is the drop target, so it is drawn as one surface rather than a box in a void. */
-.empty-inner {
+.empty-surface {
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 48px 32px;
-  border-radius: 14px;
-  background: var(--panel);
+  display: grid;
+  place-items: center;
+  animation: rise var(--jt-duration-slow) var(--jt-ease-out) both;
 }
-.empty-inner > * {
-  max-width: 560px;
-  animation: rise 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-.empty-mark {
-  color: var(--muted);
-  margin-bottom: 14px;
-}
-.empty h1 {
-  font-size: 44px;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-  text-wrap: balance;
-  margin: 0 0 14px;
-}
-.empty p {
-  margin: 0 0 24px;
-}
-.empty .empty-lede {
-  font-size: 17px;
-  line-height: 1.5;
-  text-wrap: pretty;
-}
-.empty-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: center;
-  margin-bottom: 28px;
+.empty-hint {
+  margin: var(--jt-space-2) 0 0;
+  font-size: var(--jt-text-md);
 }
 .empty-settings {
   display: none;
@@ -679,32 +356,24 @@ fieldset:disabled {
 @media (max-width: 720px) {
   .empty-settings {
     display: inline-flex;
-    margin-top: 8px;
+    margin-top: var(--jt-space-2);
   }
-}
-.formats {
-  font-size: 13px;
-  text-wrap: balance;
-  color: var(--muted);
 }
 
 .drop-overlay {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: var(--jt-z-popover);
   display: grid;
   place-items: center;
-  background: color-mix(in oklab, var(--bg) 70%, transparent);
-  backdrop-filter: blur(3px);
+  background: var(--jt-backdrop);
   pointer-events: none;
 }
 .drop-overlay-inner {
-  padding: 40px 64px;
-  border: 2px dashed var(--accent);
-  border-radius: 18px;
-  background: var(--panel);
-  font-size: 20px;
-  font-weight: 650;
+  padding: var(--jt-space-10) var(--jt-space-12);
+  border: 2px dashed var(--jt-accent);
+  font-size: var(--jt-text-2xl);
+  font-weight: var(--jt-weight-semibold);
 }
 
 /* ---------- preview ---------- */
@@ -714,7 +383,7 @@ fieldset:disabled {
   flex-direction: column;
   flex: 1 1 0;
   min-height: 240px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--jt-line);
 }
 .preview.is-collapsed {
   flex: none;
@@ -727,8 +396,8 @@ fieldset:disabled {
   align-items: center;
   gap: 8px;
   padding: 7px 12px 7px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  border-bottom: 1px solid var(--jt-line);
+  background: var(--jt-paper);
   font-size: 13px;
   min-height: 42px;
 }
@@ -741,8 +410,8 @@ fieldset:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.preview-title .muted {
-  font-weight: 400;
+.preview-title .jt-muted {
+  font-weight: var(--jt-weight-normal);
 }
 
 .preview-viewport {
@@ -794,7 +463,7 @@ fieldset:disabled {
   bottom: 0;
   width: 2px;
   margin-left: -1px;
-  background: var(--accent);
+  background: var(--jt-accent);
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25);
 }
 .compare-knob {
@@ -807,8 +476,8 @@ fieldset:disabled {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--jt-accent);
+  color: var(--jt-accent-ink);
   font-size: 15px;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
 }
@@ -816,12 +485,9 @@ fieldset:disabled {
 .corner {
   position: absolute;
   top: 10px;
-  padding: 2px 8px;
-  border-radius: 5px;
-  font-size: 11.5px;
-  font-weight: 600;
-  background: rgb(0 0 0 / 0.6);
-  color: #fff;
+  padding: 2px var(--jt-space-2);
+  font-size: var(--jt-text-xs);
+  font-weight: var(--jt-weight-semibold);
   pointer-events: none;
 }
 .corner-left {
@@ -847,20 +513,20 @@ fieldset:disabled {
   gap: 6px 14px;
   padding: 8px 16px;
   font-size: 12.5px;
-  background: var(--panel);
-  border-top: 1px solid var(--border);
+  background: var(--jt-paper);
+  border-top: 1px solid var(--jt-line);
   min-height: 36px;
 }
 .preview-stats .arrow {
-  color: var(--muted);
+  color: var(--jt-ink-muted);
 }
 /* Dim the stale output without fading it, which would let the transparency checkerboard show through. */
 .preview-viewport.is-updating .preview-canvas-after {
   filter: saturate(0.35) brightness(0.7);
-  transition: filter 0.2s;
+  transition: filter var(--jt-duration) var(--jt-ease);
 }
 .preview-stats.is-updating {
-  color: var(--muted);
+  color: var(--jt-ink-muted);
 }
 .preview-stats.is-updating .good,
 .preview-stats.is-updating .bad {
@@ -872,10 +538,10 @@ fieldset:disabled {
 .result-band {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 14px 16px;
-  background: color-mix(in oklab, var(--good) 9%, var(--panel));
-  animation: rise 0.3s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  gap: var(--jt-space-4);
+  padding: var(--jt-space-3) var(--jt-space-4);
+  background: color-mix(in oklab, var(--jt-good) 9%, var(--jt-paper));
+  animation: rise var(--jt-duration-slow) var(--jt-ease-out) both;
 }
 .result-big {
   font-size: 34px;
@@ -903,19 +569,19 @@ fieldset:disabled {
   padding: 12px 16px;
   font-size: 13.5px;
   line-height: 1.45;
-  background: var(--panel-2);
+  background: var(--jt-paper-2);
 }
 .stale-band svg {
   flex: none;
   margin-top: 1px;
-  color: var(--accent);
+  color: var(--jt-accent);
 }
 /* Results from an earlier run stay readable but stop looking current: grey, not green. */
 .row.is-outdated .status,
 .row.is-outdated .row-out,
 .row.is-outdated .row-out .good,
 .row.is-outdated .row-out .bad {
-  color: var(--muted);
+  color: var(--jt-ink-muted);
 }
 
 .list-count {
@@ -951,16 +617,16 @@ fieldset:disabled {
   gap: 12px;
   height: 40px;
   padding: 0 10px 0 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--jt-line);
   font-size: 13px;
   cursor: pointer;
 }
 .row:hover {
-  background: var(--panel-2);
+  background: var(--jt-paper-2);
 }
 .row.is-selected {
-  background: color-mix(in oklab, var(--text) 8%, var(--bg));
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in oklab, var(--jt-ink) 8%, var(--jt-base));
+  box-shadow: inset 3px 0 0 var(--jt-accent);
 }
 
 .status {
@@ -968,17 +634,17 @@ fieldset:disabled {
   place-items: center;
   width: 14px;
   height: 14px;
-  color: var(--border-strong);
+  color: var(--jt-line-strong);
 }
 .status-queued .status {
-  color: var(--muted);
+  color: var(--jt-ink-muted);
 }
 .status-done .status {
-  color: var(--good);
+  color: var(--jt-good);
 }
 .status-error .status,
 .status-skipped .status {
-  color: var(--bad);
+  color: var(--jt-bad);
 }
 .status-ring {
   width: 9px;
@@ -994,11 +660,11 @@ fieldset:disabled {
 }
 .row-fmt {
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--jt-ink-muted);
 }
 .row-size {
   text-align: right;
-  color: var(--muted);
+  color: var(--jt-ink-muted);
 }
 .row-out {
   display: flex;
@@ -1012,32 +678,8 @@ fieldset:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tag {
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.03em;
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid var(--border-strong);
-  color: var(--muted);
-}
 .row-remove {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-  border-radius: 6px;
   opacity: 0.6;
-}
-.row-remove:hover {
-  background: var(--panel-2);
 }
 .row:hover .row-remove,
 .row-remove:focus-visible {
@@ -1103,39 +745,15 @@ fieldset:disabled {
   }
 }
 @media (max-width: 480px) {
-  .list-count .muted {
+  .list-count .jt-muted {
     display: none;
   }
 }
 
-.spinner {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 2px solid var(--border-strong);
-  border-top-color: var(--accent);
-  animation: spin 0.8s linear infinite;
-  flex: none;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 @keyframes rise {
   from {
     opacity: 0;
     transform: translateY(8px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
   }
 }
 
@@ -1150,17 +768,6 @@ fieldset:disabled {
   }
   .for-touch {
     display: inline;
-  }
-  .segmented button,
-  .chip {
-    min-height: 40px;
-  }
-  .chip-sm {
-    min-height: 36px;
-  }
-  .row-remove {
-    width: 32px;
-    height: 32px;
   }
 }
 
@@ -1181,13 +788,14 @@ fieldset:disabled {
 
 .target-size-row {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-end;
+  gap: var(--jt-space-1-5);
 }
-.target-size-row input {
+.target-size-row > .jt-field {
   flex: 1;
+  min-width: 0;
 }
-.target-size-row select {
+.target-size-row > .jt-select {
   width: 72px;
   flex: none;
 }
@@ -1201,10 +809,10 @@ fieldset:disabled {
 }
 
 .generate-banner {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--jt-line);
 }
 .generate-banner.is-warn {
-  background: color-mix(in oklab, var(--bad) 10%, var(--panel));
+  background: color-mix(in oklab, var(--jt-bad) 10%, var(--jt-paper));
 }
 
 @media (max-width: 720px) {
@@ -1227,11 +835,7 @@ fieldset:disabled {
 .video-meta-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel-2);
+  gap: var(--jt-space-1-5);
 }
 
 .video-meta-name {
@@ -1256,20 +860,20 @@ fieldset:disabled {
   margin-top: 2px;
 }
 
-.video-format-grid {
-  grid-template-columns: repeat(3, 1fr);
+.range-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--jt-space-1-5);
 }
-
-.link-reset {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font-size: 12.5px;
-  color: var(--jt-accent-text);
-  cursor: pointer;
+.range-field .inline-fields {
+  align-self: stretch;
 }
-.link-reset:hover {
-  text-decoration: underline;
+.range-head {
+  display: flex;
+  align-self: stretch;
+  align-items: baseline;
+  justify-content: space-between;
 }
 
 .video-workspace {
@@ -1302,7 +906,7 @@ fieldset:disabled {
   min-height: 0;
   overflow-y: auto;
   position: relative;
-  background: var(--bg);
+  background: var(--jt-base);
 }
 
 .frame-grid-spacer {
@@ -1319,24 +923,24 @@ fieldset:disabled {
   will-change: transform;
 }
 
+/* A Surface; its 1px border is counted in FrameGrid's card height. */
 .frame-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
   overflow: hidden;
-  transition: border-color 0.12s, box-shadow 0.12s;
+  transition:
+    border-color var(--jt-duration-fast) var(--jt-ease),
+    box-shadow var(--jt-duration-fast) var(--jt-ease);
 }
 
 .frame-card:hover {
-  border-color: var(--border-strong);
+  border-color: var(--jt-line-strong);
 }
 
 .frame-card.is-selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border-color: var(--jt-accent);
+  box-shadow: 0 0 0 2px var(--jt-accent-soft);
 }
 
 .frame-card-hit {
@@ -1379,9 +983,12 @@ fieldset:disabled {
   background: rgb(0 0 0 / 0.45);
   display: grid;
   place-items: center;
-  color: var(--accent-ink);
+  color: var(--jt-accent-ink);
   opacity: 0.72;
-  transition: opacity 0.12s, background 0.12s, border-color 0.12s;
+  transition:
+    opacity var(--jt-duration-fast) var(--jt-ease),
+    background var(--jt-duration-fast) var(--jt-ease),
+    border-color var(--jt-duration-fast) var(--jt-ease);
 }
 
 .frame-card:hover .frame-check,
@@ -1391,8 +998,8 @@ fieldset:disabled {
 }
 
 .frame-check.is-checked {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--jt-accent);
+  border-color: var(--jt-accent);
 }
 
 .frame-kf-tag {
@@ -1400,12 +1007,9 @@ fieldset:disabled {
   bottom: 6px;
   left: 7px;
   padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--jt-text-2xs);
+  font-weight: var(--jt-weight-bold);
   letter-spacing: 0.04em;
-  background: rgb(0 0 0 / 0.65);
-  color: #fff;
   pointer-events: none;
 }
 
@@ -1416,7 +1020,7 @@ fieldset:disabled {
   display: flex;
   gap: 4px;
   opacity: 0;
-  transition: opacity 0.12s;
+  transition: opacity var(--jt-duration-fast) var(--jt-ease);
 }
 
 .frame-card:hover .frame-card-actions,
@@ -1432,23 +1036,17 @@ fieldset:disabled {
   }
 }
 
+/* Glass overlay buttons on the thumbnail; only their size and states are set here. */
 .frame-action-btn {
   display: grid;
   place-items: center;
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid rgb(255 255 255 / 0.22);
-  border-radius: 6px;
-  background: rgb(14 16 20 / 0.72);
-  color: #fff;
   cursor: pointer;
-  backdrop-filter: blur(4px);
-  transition: background 0.12s, border-color 0.12s, transform 0.1s;
 }
 
 .frame-action-btn:hover {
-  background: rgb(14 16 20 / 0.92);
   border-color: rgb(255 255 255 / 0.45);
 }
 
@@ -1458,21 +1056,20 @@ fieldset:disabled {
 }
 
 .frame-action-btn.is-copied {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
+  background: var(--jt-accent);
+  border-color: var(--jt-accent);
+  color: var(--jt-accent-ink);
 }
 
 .frame-card-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: var(--jt-space-1-5);
   height: 32px;
   padding: 0 9px;
-  font-size: 12px;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
+  font-size: var(--jt-text-sm);
+  border-top: 1px solid var(--jt-line);
 }
 
 .frame-num {
@@ -1498,14 +1095,21 @@ fieldset:disabled {
 
 /* ---------- lightbox ---------- */
 
-.lightbox-backdrop {
-  position: fixed;
+/* The lightbox is a Dialog stretched to the whole viewport. */
+.jt-dialog.lightbox {
   inset: 0;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  background: color-mix(in oklab, var(--bg) 94%, black);
-  backdrop-filter: blur(6px);
+  width: auto;
+  max-height: none;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in oklab, var(--jt-base) 94%, black);
+  transform: none;
+}
+.jt-dialog.lightbox:where([data-starting-style], [data-ending-style]) {
+  transform: none;
 }
 
 .lightbox-bar {
@@ -1515,8 +1119,8 @@ fieldset:disabled {
   gap: 12px;
   flex-wrap: wrap;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  border-bottom: 1px solid var(--jt-line);
+  background: var(--jt-paper);
 }
 
 .lightbox-info {
@@ -1548,10 +1152,10 @@ fieldset:disabled {
   max-width: 100%;
   max-height: 100%;
   justify-self: center;
-  border-radius: 8px;
+  border-radius: var(--jt-radius-float);
   overflow: hidden;
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
+  border: 1px solid var(--jt-line);
+  box-shadow: var(--jt-shadow-sm);
   display: grid;
   place-items: center;
 }
@@ -1564,28 +1168,7 @@ fieldset:disabled {
 }
 
 .lightbox-nav {
-  width: 44px;
-  height: 44px;
   justify-self: center;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: var(--panel);
-  color: var(--text);
-  font-size: 26px;
-  line-height: 1;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-
-.lightbox-nav:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.lightbox-nav:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
 }
 
 .lightbox-foot {
@@ -1594,8 +1177,9 @@ fieldset:disabled {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 16px;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
+  font-size: var(--jt-text-md);
+  border-top: 1px solid var(--jt-line);
+  background: var(--jt-paper);
 }
 
 @media (max-width: 720px) {
@@ -1612,10 +1196,5 @@ fieldset:disabled {
   .lightbox-img {
     max-width: calc(100vw - 104px);
     max-height: calc(100dvh - 160px);
-  }
-  .lightbox-nav {
-    width: 34px;
-    height: 34px;
-    font-size: 22px;
   }
 }

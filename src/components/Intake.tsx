@@ -1,4 +1,4 @@
-import { Button } from '@irshadnazree/just-things-ui'
+import { Button, EmptyState, Glass, Surface } from '@irshadnazree/just-things-ui'
 import { useEffect, useRef, useState } from 'react'
 import {
   filesFromDataTransfer,
@@ -127,41 +127,42 @@ export function DropOverlay() {
   if (!active) { return null }
   return (
     <div className="drop-overlay" aria-hidden>
-      <div className="drop-overlay-inner">{running ? 'Wait for the current run to finish' : 'Drop images or folders'}</div>
+      <Glass className="drop-overlay-inner">{running ? 'Wait for the current run to finish' : 'Drop images or folders'}</Glass>
     </div>
   )
 }
 
-export function EmptyState() {
+/** What the converter shows before any images are added. */
+export function IntakeEmpty() {
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   return (
     <div className="empty">
-      <div className="empty-inner">
-        <div className="empty-mark" aria-hidden>
-          <svg viewBox="0 0 48 48" width="48" height="48" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="6" y="10" width="36" height="28" rx="3" />
-            <circle cx="17" cy="20" r="3.5" />
-            <path d="M6 32l10-9 8 7 6-5 12 10" />
-          </svg>
-        </div>
-        <h1>
-          <span className="for-pointer">Drop images or whole folders</span>
-          <span className="for-touch">Add images or whole folders</span>
-        </h1>
-        <p className="empty-lede">
-          Convert, compress, resize and rename in bulk. Everything runs on this device; nothing is uploaded.
-        </p>
-        <div className="empty-actions">
-          <AddButtons />
-        </div>
-        <p className="formats">
-          {['JPEG', 'PNG', 'WebP', 'AVIF', 'HEIC', 'JPEG\u00a0XL', 'TIFF', 'GIF', 'BMP', 'ICO', 'QOI', 'SVG'].join('\u00a0· ')}
-        </p>
-        <p className="muted small for-pointer">You can also paste an image with {'⌘V\u00a0/\u00a0Ctrl+V'}.</p>
-        <Button variant="ghost" className="empty-settings" onClick={() => setSettingsOpen(true)}>
-          Choose format and settings first
-        </Button>
-      </div>
+      <Surface padding="none" className="empty-surface">
+        <EmptyState
+          titleAs="h1"
+          icon={
+            <svg viewBox="0 0 48 48" width="48" height="48" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="6" y="10" width="36" height="28" rx="3" />
+              <circle cx="17" cy="20" r="3.5" />
+              <path d="M6 32l10-9 8 7 6-5 12 10" />
+            </svg>
+          }
+          title={
+            <>
+              <span className="for-pointer">Drop images or whole folders</span>
+              <span className="for-touch">Add images or whole folders</span>
+            </>
+          }
+          description="Convert, compress, resize and rename in bulk. Everything runs on this device; nothing is uploaded."
+          actions={<AddButtons />}
+          footer={['JPEG', 'PNG', 'WebP', 'AVIF', 'HEIC', 'JPEG\u00a0XL', 'TIFF', 'GIF', 'BMP', 'ICO', 'QOI', 'SVG'].join('\u00a0· ')}
+        >
+          <p className="jt-muted empty-hint for-pointer">You can also paste an image with {'⌘V\u00a0/\u00a0Ctrl+V'}.</p>
+          <Button variant="ghost" className="empty-settings" onClick={() => setSettingsOpen(true)}>
+            Choose format and settings first
+          </Button>
+        </EmptyState>
+      </Surface>
     </div>
   )
 }

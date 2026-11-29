@@ -1,6 +1,19 @@
-import { AppHeader, AppHeaderBadge, Button, ThemeToggle } from '@irshadnazree/just-things-ui'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { handleNavClick } from './app/router'
+import {
+  Button,
+  ChipGroup,
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  Glass,
+  NumberField,
+  Progress,
+  SegmentedControl,
+  Slider,
+  Spinner,
+  Surface,
+  Tag,
+} from '@irshadnazree/just-things-ui'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   FilesSink,
   FolderSink,
@@ -13,9 +26,12 @@ import {
 } from './app/sinks'
 import type { Sink } from './app/sinks'
 import { VideoFrameEngine, copyPngToClipboard } from './app/video-engine'
+import { INTEGER_FORMAT } from './app/number-field'
 import { FrameGrid } from './components/FrameGrid'
 import { FrameLightbox } from './components/FrameLightbox'
-import { Field, NumberInput, Section, Segmented, Slider } from './components/controls'
+import { Section } from './components/controls'
+import { SettingsDock } from './components/SettingsDock'
+import { SiteHeader } from './components/SiteHeader'
 import { formatBytes, formatDuration } from './lib/format-bytes'
 import { reservePath } from './lib/naming'
 import {
@@ -58,7 +74,18 @@ const DENSITY_OPTIONS: Array<{ value: GridDensity; label: string }> = [
   { value: 'lg', label: 'L' },
 ]
 
+const FPS_OPTIONS = FPS_PRESETS.map((preset) => ({ value: preset, label: `${preset} fps` }))
+const FRAME_FORMAT_OPTIONS = FRAME_FORMAT_ORDER.map((id) => ({ value: id, label: FRAME_EXPORT_FORMATS[id].label }))
+const TIME_FORMAT: Intl.NumberFormatOptions = { useGrouping: false, maximumFractionDigits: 2 }
+
 const INPUT_DEBOUNCE_MS = 400
+
+type PendingLargeExport = {
+  targets: Array<FrameRecord>
+  title: string
+  description: string
+  confirmLabel: string
+}
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
@@ -89,7 +116,8 @@ export default function ImagePreviewPage() {
   const [extractCancelled, setExtractCancelled] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [confirmWarningKey, setConfirmWarningKey] = useState<string | null>(null)
+  const [pendingExport, setPendingLargeExport] = useState<PendingLargeExport | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
 
   const [mode, setMode] = useState<SamplingMode>('all')
   const [fps, setFps] = useState(2)
@@ -111,6 +139,7 @@ export default function ImagePreviewPage() {
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState({ done: 0, total: 0 })
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const rangeLabelId = useId()
   const [dragActive, setDragActive] = useState(false)
 
   useEffect(() => {
@@ -156,22 +185,6 @@ export default function ImagePreviewPage() {
     [engine],
   )
 
-  useEffect(() => {
-    if (!settingsOpen) { return }
-    document.documentElement.classList.add('sheet-open')
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        setSettingsOpen(false)
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => {
-      document.documentElement.classList.remove('sheet-open')
-      window.removeEventListener('keydown', onKey, true)
-    }
-  }, [settingsOpen])
-
   const runExtraction = useCallback(
     async (
       videoMeta: VideoMetadata,
@@ -187,7 +200,6 @@ export default function ImagePreviewPage() {
       setSelected(new Set())
       anchorIndexRef.current = null
       setInspectIndex(null)
-      setConfirmWarningKey(null)
       setExtracting(true)
       setExtractEstimate(null)
       setExtractMs(null)
@@ -280,7 +292,6 @@ export default function ImagePreviewPage() {
       setSelected(new Set())
       anchorIndexRef.current = null
       setInspectIndex(null)
-      setConfirmWarningKey(null)
       setOpening(true)
       setExtracting(false)
       setError(null)
@@ -356,7 +367,7 @@ export default function ImagePreviewPage() {
   }, [loadVideoFile])
 
   useEffect(() => {
-    if (!meta || inspectIndex !== null || settingsOpen) { return }
+    if (!meta || inspectIndex !== null || settingsOpen || confirmOpen) { return }
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (target?.closest('input, textarea, select')) { return }
@@ -372,7 +383,7 @@ export default function ImagePreviewPage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [inspectIndex, meta, settingsOpen])
+  }, [confirmOpen, inspectIndex, meta, settingsOpen])
 
   const triggerReExtract = useCallback(
     (overrides?: Partial<{ mode: SamplingMode; fps: number; everyN: number; startSec: number; endSec: number }>) => {
@@ -437,7 +448,6 @@ export default function ImagePreviewPage() {
 
   const handleToggleSelect = useCallback(
     (index: number, shiftKey: boolean) => {
-      setConfirmWarningKey(null)
       setSelected((prev) => {
         const { next, nextAnchor } = updateFrameSelection(prev, anchorIndexRef.current, index, shiftKey, orderedIds)
         anchorIndexRef.current = nextAnchor
@@ -448,18 +458,15 @@ export default function ImagePreviewPage() {
   )
 
   const handleSelectAll = () => {
-    setConfirmWarningKey(null)
     setSelected(new Set(orderedIds))
   }
 
   const handleClearSelection = () => {
-    setConfirmWarningKey(null)
     setSelected(new Set())
     anchorIndexRef.current = null
   }
 
   const handleInvertSelection = () => {
-    setConfirmWarningKey(null)
     setSelected((prev) => {
       const next = new Set<number>()
       for (const id of orderedIds) {
@@ -530,27 +537,36 @@ export default function ImagePreviewPage() {
       return
     }
 
-    const warningKey = `${destination}:${exportFormat}:${targets.length}`
     if (destination === 'zip' && !supportsSavePicker) {
       const estimatedBytes = estimateExportArchiveBytes(meta.width, meta.height, targets.length, exportFormat)
-      if (estimatedBytes > MAX_SAFE_MEMORY_ZIP_BYTES && confirmWarningKey !== warningKey) {
-        setConfirmWarningKey(warningKey)
-        setNotice(
-          `Estimated ZIP size (~${formatBytes(estimatedBytes)}) may exceed browser memory without a streaming save picker. Switch to WebP/JPEG${supportsFolderOutput ? ' or Folder' : ''}, select fewer frames, or click Download again to proceed anyway.`,
-        )
+      if (estimatedBytes > MAX_SAFE_MEMORY_ZIP_BYTES) {
+        setPendingLargeExport({
+          targets,
+          title: 'Download a large ZIP?',
+          description: `This ZIP is estimated at ~${formatBytes(estimatedBytes)}. This browser builds ZIPs in memory, so it may run out. WebP or JPEG${supportsFolderOutput ? ', saving to a folder,' : ''} or fewer frames keeps it smaller.`,
+          confirmLabel: 'Download anyway',
+        })
+        setConfirmOpen(true)
         return
       }
     }
 
-    if (destination === 'files' && targets.length > MANY_FILES_WARNING_THRESHOLD && confirmWarningKey !== warningKey) {
-      setConfirmWarningKey(warningKey)
-      setNotice(
-        `Downloading ${targets.length} separate files may trigger browser download prompts. Switch to ZIP${supportsFolderOutput ? ' or Folder' : ''}, or click Download again to continue.`,
-      )
+    if (destination === 'files' && targets.length > MANY_FILES_WARNING_THRESHOLD) {
+      setPendingLargeExport({
+        targets,
+        title: `Download ${targets.length} separate files?`,
+        description: `Your browser may ask before allowing this many downloads. A ZIP${supportsFolderOutput ? ' or a folder' : ''} keeps them together.`,
+        confirmLabel: 'Download files',
+      })
+      setConfirmOpen(true)
       return
     }
-    setConfirmWarningKey(null)
 
+    await exportBatch(targets)
+  }
+
+  const exportBatch = async (targets: Array<FrameRecord>) => {
+    if (!meta || exporting) { return }
     const formatInfo = FRAME_EXPORT_FORMATS[exportFormat]
     let sink: Sink
     try {
@@ -629,7 +645,6 @@ export default function ImagePreviewPage() {
       const handle = await pickOutputFolder()
       setFolderHandle(handle)
       setDestination('folder')
-      setConfirmWarningKey(null)
     } catch (error_) {
       if (!isAbortError(error_)) {
         setNotice(error_ instanceof Error ? error_.message : 'Could not choose folder.')
@@ -645,10 +660,6 @@ export default function ImagePreviewPage() {
 
   const formatInfo = FRAME_EXPORT_FORMATS[exportFormat]
   const downloadTargetsCount = selectedFrames.length > 0 ? selectedFrames.length : frames.length
-  const extractPct =
-    extractEstimate && extractEstimate > 0 ? Math.min(100, (frames.length / extractEstimate) * 100) : 0
-  const exportPct =
-    exportProgress.total > 0 ? Math.min(100, (exportProgress.done / exportProgress.total) * 100) : 0
 
   const rangeChanged =
     meta !== null && (startSec > 0.01 || Math.abs(endSec - meta.duration) > 0.05)
@@ -682,7 +693,7 @@ export default function ImagePreviewPage() {
 
   return (
     <>
-      <div className="app" {...(lightboxOpen ? { inert: true } : {})}>
+      <div className="app">
         <input
           ref={fileInputRef}
           type="file"
@@ -695,323 +706,269 @@ export default function ImagePreviewPage() {
           }}
         />
 
-        <AppHeader
-          className="topbar"
-          app="image"
-          homeHref="/"
-          actions={
-            <>
-              <a href="/" onClick={(e) => handleNavClick(e, '/')}>
-                Convert
-              </a>
-              <a href="/generate" onClick={(e) => handleNavClick(e, '/generate')}>
-                Generate
-              </a>
-              <a href="https://github.com/irshadnazree/just-image-things" target="_blank" rel="noreferrer">
-                Source
-              </a>
-              <AppHeaderBadge title="Videos are decoded locally with WebCodecs in your browser">
-                Runs locally · nothing uploaded
-              </AppHeaderBadge>
-              <ThemeToggle />
-            </>
-          }
-        />
+        <SiteHeader current="/image-preview" badgeTitle="Videos are decoded locally with WebCodecs in your browser" />
 
-        <aside className={`sidebar ${settingsOpen ? 'is-open' : ''}`} aria-label="Video frame settings">
-          <div className="settings">
-            <div className="sheet-head">
-              <h2>Frame settings</h2>
-              <Button variant="primary" onClick={() => setSettingsOpen(false)}>
-                Done
-              </Button>
-            </div>
-
-            {meta && (
-              <Section
-                title="Video"
-                aside={
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="spacer-left"
-                    disabled={opening || exporting}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    Replace
-                  </Button>
-                }
+        <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Frame settings">
+        {meta && (
+          <Section
+            title="Video"
+            aside={
+              <Button
+                size="sm"
+                variant="ghost"
+                className="spacer-left"
+                disabled={opening || exporting}
+                onClick={() => fileInputRef.current?.click()}
               >
-                <div className="video-meta-card">
-                  <div className="video-meta-name" title={meta.fileName}>
-                    {meta.fileName}
-                  </div>
-                  <div className="video-meta-specs num muted">
-                    <span>
-                      {meta.width}×{meta.height}
-                    </span>
-                    <span>{formatTimecode(meta.duration)}</span>
-                    {meta.fps && <span>{meta.fps} fps</span>}
-                    <span>{formatBytes(meta.fileSize)}</span>
-                  </div>
-                  <div className="video-meta-tags">
-                    {meta.formatName && <span className="tag">{meta.formatName}</span>}
-                    {meta.codec && <span className="tag">{meta.codec}</span>}
-                    <span className="tag">
-                      {meta.engine === 'webcodecs' ? 'WEBCODECS' : 'VIDEO FALLBACK'}
-                    </span>
-                  </div>
-                </div>
-              </Section>
-            )}
-
-            <Section title="Frame extraction">
-              <Segmented
-                label="Extraction mode"
-                value={mode}
-                options={SAMPLING_MODES}
-                onChange={handleModeChange}
-              />
-
-              {mode === 'fps' && (
-                <>
-                  <div className="chip-row">
-                    {FPS_PRESETS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        aria-pressed={fps === preset}
-                        className={`chip chip-sm ${fps === preset ? 'is-active' : ''}`}
-                        onClick={() => handleFpsPresetClick(preset)}
-                      >
-                        {preset} fps
-                      </button>
-                    ))}
-                  </div>
-                  <Field label="Custom frame rate">
-                    <NumberInput
-                      label="Frames per second"
-                      value={fps}
-                      min={1}
-                      max={120}
-                      suffix="fps"
-                      onChange={handleFpsInputChange}
-                    />
-                  </Field>
-                  {fpsExceedsSource && meta?.fps && (
-                    <p className="note">
-                      Source is {meta.fps} fps — duplicate timestamps are skipped automatically.
-                    </p>
-                  )}
-                </>
-              )}
-
-              {mode === 'every-n' && (
-                <Field
-                  label="Keep every Nth frame"
-                  hint={
-                    isFallback
-                      ? 'Browser fallback approximates frame cadence at 30 fps.'
-                      : 'Skips intermediate frames while scanning sequentially.'
-                  }
-                >
-                  <NumberInput
-                    label="Frame interval"
-                    value={everyN}
-                    min={1}
-                    max={1000}
-                    suffix="frames"
-                    onChange={handleEveryNChange}
-                  />
-                </Field>
-              )}
-
-              {mode === 'keyframes' && (
-                <p className="note">
-                  {isFallback
-                    ? 'Browser video fallback cannot read container keyframe indices — samples approximately 1 frame per second instead.'
-                    : 'Extracts only I-frames (keyframes) directly from the container index — instant even on large files.'}
-                </p>
-              )}
-
-              {mode === 'all' && (
-                <p className="note">
-                  {isFallback
-                    ? 'Browser video fallback samples approximately 30 fps (exact frame decoding requires WebCodecs).'
-                    : `Decodes every frame sequentially in a Web Worker (up to ${DEFAULT_MAX_FRAMES.toLocaleString()} frames per scan).`}
-                </p>
-              )}
-
-              {meta && meta.duration > 0 && (
-                <div className="field">
-                  <div className="slider-top">
-                    <span className="field-label">Time range (seconds)</span>
-                    {rangeChanged && (
-                      <button
-                        type="button"
-                        className="link-reset"
-                        onClick={() => {
-                          const fullEnd = Math.round(meta.duration * 100) / 100
-                          setStartSec(0)
-                          setEndSec(fullEnd)
-                          triggerReExtract({ startSec: 0, endSec: meta.duration })
-                        }}
-                      >
-                        Full clip
-                      </button>
-                    )}
-                  </div>
-                  <div className="inline-fields">
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      aria-label="Start time in seconds"
-                      min={0}
-                      max={meta.duration}
-                      step={0.1}
-                      value={startSec}
-                      onChange={(e) => setStartSec(Math.max(0, Number(e.target.value) || 0))}
-                    />
-                    <span className="times" aria-hidden>
-                      –
-                    </span>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      aria-label="End time in seconds"
-                      min={0}
-                      max={meta.duration}
-                      step={0.1}
-                      value={endSec}
-                      onChange={(e) => setEndSec(Math.max(0, Number(e.target.value) || 0))}
-                    />
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={opening || exporting}
-                    onClick={() => triggerReExtract()}
-                  >
-                    Apply range
-                  </Button>
-                </div>
-              )}
-            </Section>
-
-            <Section title="Download format">
-              <div className="format-grid video-format-grid" role="radiogroup" aria-label="Download image format">
-                {FRAME_FORMAT_ORDER.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="radio"
-                    aria-checked={exportFormat === id}
-                    className={`chip ${exportFormat === id ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setExportFormat(id)
-                      setConfirmWarningKey(null)
-                    }}
-                  >
-                    {FRAME_EXPORT_FORMATS[id].label}
-                  </button>
-                ))}
+                Replace
+              </Button>
+            }
+          >
+            <Surface padding="sm" className="video-meta-card">
+              <div className="video-meta-name" title={meta.fileName}>
+                {meta.fileName}
               </div>
-              {formatInfo.supportsQuality ? (
-                <Slider
-                  label="Quality"
-                  value={exportQuality}
-                  min={10}
-                  max={100}
-                  onChange={setExportQuality}
-                  format={(v) => `${v}%`}
-                />
-              ) : (
-                <p className="note">Lossless full-resolution PNG. Clipboard copy always uses PNG.</p>
-              )}
+              <div className="video-meta-specs jt-num jt-muted">
+                <span>
+                  {meta.width}×{meta.height}
+                </span>
+                <span>{formatTimecode(meta.duration)}</span>
+                {meta.fps && <span>{meta.fps} fps</span>}
+                <span>{formatBytes(meta.fileSize)}</span>
+              </div>
+              <div className="video-meta-tags">
+                {meta.formatName && <Tag>{meta.formatName}</Tag>}
+                {meta.codec && <Tag>{meta.codec}</Tag>}
+                <Tag>{meta.engine === 'webcodecs' ? 'WebCodecs' : 'Video fallback'}</Tag>
+              </div>
+            </Surface>
+          </Section>
+        )}
 
-              <Field label="Multi-frame download">
-                <Segmented
-                  label="Multi-frame download destination"
-                  value={destination}
-                  options={[
-                    { value: 'zip', label: 'ZIP' },
-                    ...(supportsFolderOutput ? [{ value: 'folder' as const, label: 'Folder' }] : []),
-                    { value: 'files', label: 'Files' },
-                  ]}
-                  onChange={(v) => {
-                    setDestination(v)
-                    setConfirmWarningKey(null)
-                  }}
+        <Section title="Frame extraction">
+          <SegmentedControl
+            aria-label="Extraction mode"
+            value={mode}
+            options={SAMPLING_MODES}
+            onValueChange={handleModeChange}
+          />
+
+          {mode === 'fps' && (
+            <>
+              <ChipGroup
+                aria-label="Frame rate presets"
+                columns="wrap"
+                size="sm"
+                options={FPS_OPTIONS}
+                value={fps}
+                onValueChange={handleFpsPresetClick}
+              />
+              <Field label="Custom frame rate">
+                <NumberField
+                  value={fps}
+                  min={1}
+                  max={120}
+                  format={INTEGER_FORMAT}
+                  suffix="fps"
+                  onValueChange={(value) => { if (value !== null) { handleFpsInputChange(Math.round(value)) } }}
                 />
               </Field>
-              {destination === 'folder' && supportsFolderOutput && (
-                <div className="folder-row">
-                  <span className="muted">
-                    {folderHandle ? `Folder: ${folderHandle.name}` : 'Pick a destination folder on download'}
-                  </span>
-                  <Button size="sm" variant="secondary" onClick={() => void handlePickFolder()}>
-                    {folderHandle ? 'Change' : 'Choose'}
-                  </Button>
-                </div>
+              {fpsExceedsSource && meta?.fps && (
+                <p className="note">
+                  Source is {meta.fps} fps — duplicate timestamps are skipped automatically.
+                </p>
               )}
-            </Section>
-          </div>
-        </aside>
+            </>
+          )}
+
+          {mode === 'every-n' && (
+            <Field
+              label="Keep every Nth frame"
+              description={
+                isFallback
+                  ? 'Browser fallback approximates frame cadence at 30 fps.'
+                  : 'Skips intermediate frames while scanning sequentially.'
+              }
+            >
+              <NumberField
+                value={everyN}
+                min={1}
+                max={1000}
+                format={INTEGER_FORMAT}
+                suffix="frames"
+                onValueChange={(value) => { if (value !== null) { handleEveryNChange(Math.round(value)) } }}
+              />
+            </Field>
+          )}
+
+          {mode === 'keyframes' && (
+            <p className="note">
+              {isFallback
+                ? 'Browser video fallback cannot read container keyframe indices — samples approximately 1 frame per second instead.'
+                : 'Extracts only I-frames (keyframes) directly from the container index — instant even on large files.'}
+            </p>
+          )}
+
+          {mode === 'all' && (
+            <p className="note">
+              {isFallback
+                ? 'Browser video fallback samples approximately 30 fps (exact frame decoding requires WebCodecs).'
+                : `Decodes every frame sequentially in a Web Worker (up to ${DEFAULT_MAX_FRAMES.toLocaleString()} frames per scan).`}
+            </p>
+          )}
+
+          {meta && meta.duration > 0 && (
+            <div className="range-field" role="group" aria-labelledby={rangeLabelId}>
+              <div className="range-head">
+                <span className="jt-field__label" id={rangeLabelId}>
+                  Time range (seconds)
+                </span>
+                {rangeChanged && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    onClick={() => {
+                      const fullEnd = Math.round(meta.duration * 100) / 100
+                      setStartSec(0)
+                      setEndSec(fullEnd)
+                      triggerReExtract({ startSec: 0, endSec: meta.duration })
+                    }}
+                  >
+                    Full clip
+                  </Button>
+                )}
+              </div>
+              <div className="inline-fields">
+                <NumberField
+                  aria-label="Start time in seconds"
+                  min={0}
+                  max={meta.duration}
+                  step={0.1}
+                  format={TIME_FORMAT}
+                  value={startSec}
+                  onValueChange={(v) => setStartSec(v ?? 0)}
+                />
+                <span className="times" aria-hidden>
+                  –
+                </span>
+                <NumberField
+                  aria-label="End time in seconds"
+                  min={0}
+                  max={meta.duration}
+                  step={0.1}
+                  format={TIME_FORMAT}
+                  value={endSec}
+                  onValueChange={(v) => setEndSec(v ?? 0)}
+                />
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={opening || exporting}
+                onClick={() => triggerReExtract()}
+              >
+                Apply range
+              </Button>
+            </div>
+          )}
+        </Section>
+
+        <Section title="Download format">
+          <ChipGroup
+            aria-label="Download image format"
+            columns={3}
+            options={FRAME_FORMAT_OPTIONS}
+            value={exportFormat}
+            onValueChange={setExportFormat}
+          />
+          {formatInfo.supportsQuality ? (
+            <Slider
+              label="Quality"
+              value={exportQuality}
+              min={10}
+              max={100}
+              formatValue={(v) => `${v}%`}
+              onValueChange={setExportQuality}
+            />
+          ) : (
+            <p className="note">Lossless full-resolution PNG. Clipboard copy always uses PNG.</p>
+          )}
+
+          <Field label="Multi-frame download">
+            <SegmentedControl
+              value={destination}
+              options={[
+                { value: 'zip', label: 'ZIP' },
+                ...(supportsFolderOutput ? [{ value: 'folder' as const, label: 'Folder' }] : []),
+                { value: 'files', label: 'Files' },
+              ]}
+              onValueChange={setDestination}
+            />
+          </Field>
+          {destination === 'folder' && supportsFolderOutput && (
+            <div className="folder-row">
+              <span className="jt-muted">
+                {folderHandle ? `Folder: ${folderHandle.name}` : 'Pick a destination folder on download'}
+              </span>
+              <Button size="sm" variant="secondary" onClick={() => void handlePickFolder()}>
+                {folderHandle ? 'Change' : 'Choose'}
+              </Button>
+            </div>
+          )}
+        </Section>
+        </SettingsDock>
 
         <main className="main">
           {!meta ? (
             <div className="empty">
-              <div className="empty-inner">
-                <div className="empty-mark" aria-hidden>
-                  <svg viewBox="0 0 48 48" width="48" height="48" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="6" y="10" width="36" height="28" rx="3" />
-                    <path d="M14 10v28M34 10v28M6 17h8M6 24h8M6 31h8M34 17h8M34 24h8M34 31h8" />
-                    <path d="M21 19.5 29 24l-8 4.5z" fill="currentColor" stroke="none" />
-                  </svg>
-                </div>
-                <h1>
-                  <span className="for-pointer">Drop a video to inspect every frame</span>
-                  <span className="for-touch">Choose a video to inspect every frame</span>
-                </h1>
-                <p className="empty-lede">
-                  Hardware-accelerated WebCodecs decoding in a Web Worker. Copy any frame to clipboard or batch download
-                  selected frames at full resolution — nothing is uploaded.
-                </p>
-                <div className="empty-actions">
-                  <Button
-                    variant="primary"
-                    disabled={opening}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {opening ? 'Opening video…' : 'Choose video'}
+              <Surface padding="none" className="empty-surface">
+                <EmptyState
+                  titleAs="h1"
+                  icon={
+                    <svg viewBox="0 0 48 48" width="48" height="48" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="6" y="10" width="36" height="28" rx="3" />
+                      <path d="M14 10v28M34 10v28M6 17h8M6 24h8M6 31h8M34 17h8M34 24h8M34 31h8" />
+                      <path d="M21 19.5 29 24l-8 4.5z" fill="currentColor" stroke="none" />
+                    </svg>
+                  }
+                  title={
+                    <>
+                      <span className="for-pointer">Drop a video to inspect every frame</span>
+                      <span className="for-touch">Choose a video to inspect every frame</span>
+                    </>
+                  }
+                  description="Hardware-accelerated WebCodecs decoding in a Web Worker. Copy any frame to clipboard or batch download selected frames at full resolution — nothing is uploaded."
+                  actions={
+                    <Button variant="primary" disabled={opening} onClick={() => fileInputRef.current?.click()}>
+                      {opening ? 'Opening video…' : 'Choose video'}
+                    </Button>
+                  }
+                  footer={['MP4', 'MOV', 'WebM', 'MKV', 'OGG', 'H.264', 'HEVC', 'VP9', 'AV1'].join('\u00a0· ')}
+                >
+                  {error && (
+                    <p className="note error-text" role="alert">
+                      {error}
+                    </p>
+                  )}
+                  <Button variant="ghost" className="empty-settings" onClick={() => setSettingsOpen(true)}>
+                    Choose extraction settings first
                   </Button>
-                </div>
-                {error && (
-                  <p className="note error-text" role="alert">
-                    {error}
-                  </p>
-                )}
-                <p className="formats">
-                  {['MP4', 'MOV', 'WebM', 'MKV', 'OGG', 'H.264', 'HEVC', 'VP9', 'AV1'].join('\u00a0· ')}
-                </p>
-                <Button variant="ghost" className="empty-settings" onClick={() => setSettingsOpen(true)}>
-                  Choose extraction settings first
-                </Button>
-              </div>
+                </EmptyState>
+              </Surface>
             </div>
           ) : (
             <div className="video-workspace">
               <div className="preview-bar video-toolbar">
-                <span className="preview-title num">
+                <span className="preview-title jt-num">
                   {frames.length.toLocaleString()} {frames.length === 1 ? 'frame' : 'frames'}
                   {selected.size > 0 && (
                     <span className="video-selected-pill"> · {selected.size.toLocaleString()} selected</span>
                   )}
                   {!extracting && extractMs !== null && (
-                    <span className="muted"> · parsed in {formatDuration(extractMs)}</span>
+                    <span className="jt-muted"> · parsed in {formatDuration(extractMs)}</span>
                   )}
                 </span>
-                {extracting && <span className="spinner" aria-label="Extracting frames" />}
+                {extracting && <Spinner label="Extracting frames" />}
                 <span className="spacer" />
                 <div className="video-toolbar-controls">
                   <Button
@@ -1032,20 +989,13 @@ export default function ImagePreviewPage() {
                       </Button>
                     </>
                   )}
-                  <div className="segmented segmented-sm" role="radiogroup" aria-label="Thumbnail size">
-                    {DENSITY_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={density === opt.value}
-                        className={density === opt.value ? 'is-active' : ''}
-                        onClick={() => setDensity(opt.value)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl
+                    size="sm"
+                    aria-label="Thumbnail size"
+                    value={density}
+                    options={DENSITY_OPTIONS}
+                    onValueChange={setDensity}
+                  />
                 </div>
               </div>
 
@@ -1086,16 +1036,16 @@ export default function ImagePreviewPage() {
                   onDownload={(frame) => void handleDownloadSingle(frame)}
                 />
               ) : (
-                <div className="video-grid-empty muted">
+                <div className="video-grid-empty jt-muted">
                   {extracting ? 'Decoding frames with WebCodecs…' : 'No frames found in this range.'}
                 </div>
               )}
 
-              <div className="preview-stats num">
-                <span className="muted for-pointer">
+              <div className="preview-stats jt-num">
+                <span className="jt-muted for-pointer">
                   Click to select · Shift+click for range · Double-click to inspect full resolution
                 </span>
-                <span className="muted for-touch">Tap to select · Use icons to inspect, copy, or download</span>
+                <span className="jt-muted for-touch">Tap to select · Use icons to inspect, copy, or download</span>
                 <span className="spacer" />
                 <span>
                   Full export: <strong>{meta.width}×{meta.height}</strong> {formatInfo.label}
@@ -1105,25 +1055,20 @@ export default function ImagePreviewPage() {
           )}
         </main>
 
-        <div className={`run-bar ${!meta ? 'is-empty' : ''}`}>
+        <Glass level="chrome" className={`run-bar ${!meta ? 'is-empty' : ''}`}>
           {extracting ? (
             <>
-              <div
-                className={`progress ${extractEstimate ? '' : 'is-indeterminate'}`}
-                role="progressbar"
+              <Progress
                 aria-label="Extracting video frames"
-                aria-valuemin={0}
-                aria-valuemax={extractEstimate ?? 1}
-                aria-valuenow={frames.length}
-              >
-                <div className="progress-fill" style={{ width: `${extractPct}%` }} />
-              </div>
-              <div className="run-stats num" role="status" aria-live="polite">
+                value={extractEstimate ? Math.min(frames.length, extractEstimate) : null}
+                max={extractEstimate ?? 1}
+              />
+              <div className="run-stats jt-num" role="status" aria-live="polite">
                 <span>
                   <strong>{frames.length.toLocaleString()}</strong>
                   {extractEstimate ? ` / ~${extractEstimate.toLocaleString()}` : ''} frames decoded
                 </span>
-                <span className="muted">
+                <span className="jt-muted">
                   {meta?.engine === 'webcodecs' ? 'Hardware-accelerated WebCodecs worker' : 'Browser video decoder'}
                 </span>
               </div>
@@ -1133,21 +1078,16 @@ export default function ImagePreviewPage() {
             </>
           ) : exporting ? (
             <>
-              <div
-                className="progress"
-                role="progressbar"
+              <Progress
                 aria-label="Exporting selected frames"
-                aria-valuemin={0}
-                aria-valuemax={Math.max(1, exportProgress.total)}
-                aria-valuenow={exportProgress.done}
-              >
-                <div className="progress-fill" style={{ width: `${exportPct}%` }} />
-              </div>
-              <div className="run-stats num" role="status" aria-live="polite">
+                value={exportProgress.done}
+                max={Math.max(1, exportProgress.total)}
+              />
+              <div className="run-stats jt-num" role="status" aria-live="polite">
                 <span>
                   Exporting <strong>{exportProgress.done}</strong> of {exportProgress.total} frames
                 </span>
-                <span className="muted">Rendering full resolution ({meta ? `${meta.width}×${meta.height}` : ''})</span>
+                <span className="jt-muted">Rendering full resolution ({meta ? `${meta.width}×${meta.height}` : ''})</span>
               </div>
               <Button className="run-button" onClick={() => engine.cancelExport()}>
                 Cancel
@@ -1186,16 +1126,27 @@ export default function ImagePreviewPage() {
               </Button>
             </>
           )}
-        </div>
+        </Glass>
 
         {dragActive && (
           <div className="drop-overlay" aria-hidden>
-            <div className="drop-overlay-inner">
+            <Glass className="drop-overlay-inner">
               {exporting ? 'Wait for export to finish' : 'Drop video to extract frames'}
-            </div>
+            </Glass>
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={pendingExport?.title ?? ''}
+        description={pendingExport?.description}
+        confirmLabel={pendingExport?.confirmLabel}
+        onConfirm={() => {
+          if (pendingExport) { void exportBatch(pendingExport.targets) }
+        }}
+      />
 
       {lightboxOpen && (
         <FrameLightbox

@@ -15,14 +15,14 @@ export function Router() {
 
   if (isGeneratePath(pathname)) {
     return (
-      <Suspense fallback={<div className="page-loading muted">Loading generator…</div>}>
+      <Suspense fallback={<div className="page-loading jt-muted">Loading generator…</div>}>
         <GeneratePage />
       </Suspense>
     )
   }
   if (isImagePreviewPath(pathname)) {
     return (
-      <Suspense fallback={<div className="page-loading muted">Loading video frame parser…</div>}>
+      <Suspense fallback={<div className="page-loading jt-muted">Loading video frame parser…</div>}>
         <ImagePreviewPage />
       </Suspense>
     )

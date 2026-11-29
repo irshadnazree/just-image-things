@@ -6,7 +6,7 @@
       "name": "app",
       "dependencies": {
         "@base-ui/react": "^1.9.0",
-        "@irshadnazree/just-things-ui": "^0.4.0",
+        "@irshadnazree/just-things-ui": "^0.6.0",
         "@jsquash/avif": "^2.1.1",
         "@jsquash/jpeg": "^1.6.0",
         "@jsquash/jxl": "^1.3.0",
@@ -14,8 +14,6 @@
         "@jsquash/png": "^3.1.1",
         "@jsquash/resize": "^2.1.1",
         "@jsquash/webp": "^1.5.0",
-        "@ui-sdk/core": "^0.1.0-beta.16",
-        "@ui-sdk/react": "^0.1.0-beta.16",
         "client-zip": "^2.5.1",
         "gifenc": "^1.0.3",
         "libheif-js": "^1.23.5",
@@ -151,7 +149,7 @@
 
     "@interfere/landmines": ["@interfere/landmines@0.3.1", "", { "dependencies": { "@babel/parser": "8.0.4", "@babel/types": "8.0.4", "@oxlint/plugins": "1.81.0", "jsonc-parser": "3.3.1", "oxc-resolver": "11.24.2", "zod": "4.6.6" }, "peerDependencies": { "oxlint": ">=1.81.0" } }, "sha512-w55JbpiBaswGV+kZmp7C1pxfcB/s+UIWuKP2NZpKqgDSpro7SguhBC9rXHa9+2WaTEwny6PO0VUWyQ1CV/Mjbg=="],
 
-    "@irshadnazree/just-things-ui": ["@irshadnazree/just-things-ui@0.4.0", "https://npm.pkg.github.com/download/@irshadnazree/just-things-ui/0.4.0/0dcef1c7d4485cbbd7bfdfa12b5288e44bdfa23f", { "peerDependencies": { "@base-ui/react": "^1.3.0", "@ui-sdk/core": "^0.1.0-beta.16", "@ui-sdk/react": "^0.1.0-beta.16", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-Xmlvv6HVtKTxulkg7BTxNo2kCDSV1Va2ml1KHM6y5JQq+fAh2ubskHEctSQEe/SOob9ERHC/drGT8JQ4df5jDQ=="],
+    "@irshadnazree/just-things-ui": ["@irshadnazree/just-things-ui@0.6.0", "https://npm.pkg.github.com/download/@irshadnazree/just-things-ui/0.6.0/1122f0e2a870a79c046c878a998adc5e86d91eec", { "peerDependencies": { "@base-ui/react": "^1.3.0", "@ui-sdk/core": "^0.1.0-beta.16", "@ui-sdk/react": "^0.1.0-beta.16", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-pBVXL9hHWJfvwHi4f1u2LHL3RspGL6dMKkJL42aGiBilSL1bT3PlkxI7bqhwceU0HM3yHUqR+XXD4Yt7nRYAuA=="],
 
     "@jridgewell/resolve-uri": ["@jridgewell/resolve-uri@3.1.2", "", {}, "sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw=="],
 

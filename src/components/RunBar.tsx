@@ -1,4 +1,4 @@
-import { Button } from '@irshadnazree/just-things-ui'
+import { Button, Glass, Progress } from '@irshadnazree/just-things-ui'
 import { useEffect, useState } from 'react'
 import { useFreshStats, useStore } from '../app/store'
 import { FORMAT_BY_ID } from '../lib/formats'
@@ -51,7 +51,6 @@ export function RunBar() {
   const elapsed = stats ? (stats.finishedAt ?? now) - stats.startedAt : 0
   const rate = elapsed > 0 ? finished / (elapsed / 1000) : 0
   const remaining = stats && rate > 0 ? ((stats.total - finished) / rate) * 1000 : 0
-  const pct = stats ? (finished / stats.total) * 100 : 0
   const timeLeft = !finished
     ? 'Starting…'
     : finished < 2 || elapsed < 1000
@@ -71,25 +70,20 @@ export function RunBar() {
         : `Convert ${images} to ${FORMAT_BY_ID[format].label}`
 
   return (
-    <div className={`run-bar ${count ? '' : 'is-empty'}`}>
+    <Glass level="chrome" className={`run-bar ${count ? '' : 'is-empty'}`}>
       {running && stats ? (
         <>
-          <div
-            className={`progress ${finished ? '' : 'is-indeterminate'}`}
-            role="progressbar"
+          <Progress
             aria-label="Converting images"
-            aria-valuemin={0}
-            aria-valuemax={stats.total}
-            aria-valuenow={finished}
-          >
-            <div className="progress-fill" style={{ width: `${pct}%` }} />
-          </div>
-          <div className="run-stats num" role="status" aria-live="polite">
+            value={finished ? finished : null}
+            max={stats.total}
+          />
+          <div className="run-stats jt-num" role="status" aria-live="polite">
             <span>
               <strong>{finished.toLocaleString()}</strong> of {stats.total.toLocaleString()} converted
               {stats.failed > 0 && <span className="error-text"> · {stats.failed} failed</span>}
             </span>
-            <span className="muted">{timeLeft}</span>
+            <span className="jt-muted">{timeLeft}</span>
           </div>
           <Button className="run-button" onClick={cancel}>
             Cancel
@@ -116,6 +110,6 @@ export function RunBar() {
           </Button>
         </>
       )}
-    </div>
+    </Glass>
   )
 }
