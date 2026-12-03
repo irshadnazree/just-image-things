@@ -103,31 +103,20 @@ function PresetBar() {
       <Select
         className="preset-select"
         aria-label="Presets"
-        value={value}
-        onChange={(e) => {
-          setValue(e.target.value)
-          const preset = all.find((p) => p.id === e.target.value)
+        placeholder="Presets…"
+        value={value || null}
+        items={[
+          { type: 'group', label: 'Built-in', items: BUILTIN_PRESETS.map((p) => ({ value: p.id, label: p.name })) },
+          ...(presets.length > 0
+            ? [{ type: 'group' as const, label: 'Yours', items: presets.map((p) => ({ value: p.id, label: p.name })) }]
+            : []),
+        ]}
+        onValueChange={(id) => {
+          setValue(id ?? '')
+          const preset = all.find((p) => p.id === id)
           if (preset) { applyPreset(preset) }
         }}
-      >
-        <option value="">Presets…</option>
-        <optgroup label="Built-in">
-          {BUILTIN_PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </optgroup>
-        {presets.length > 0 && (
-          <optgroup label="Yours">
-            {presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </Select>
+      />
       {selected && !selected.builtin ? (
         <Button
           variant="ghost"
@@ -232,24 +221,22 @@ function FormatSection() {
       {(f === 'png' || f === 'gif') && (
         <Field label="Colours" description={f === 'png' ? 'Fewer colours = much smaller files, like pngquant' : undefined}>
           <Select
-            value={f === 'png' ? s.png.colors : s.gif.colors}
-            onChange={(e) =>
+            value={String(f === 'png' ? s.png.colors : s.gif.colors)}
+            items={[
+              ...(f === 'png' ? [{ value: '0', label: 'All (lossless)' }] : []),
+              ...[256, 128, 64, 32, 16, 8].map(String),
+            ]}
+            onValueChange={(v) => {
+              if (v === null) { return }
               update((d) => {
                 if (f === 'png') {
-                  d.png.colors = Number(e.target.value)
+                  d.png.colors = Number(v)
                 } else {
-                  d.gif.colors = Number(e.target.value)
+                  d.gif.colors = Number(v)
                 }
               })
-            }
-          >
-            {f === 'png' && <option value={0}>All (lossless)</option>}
-            {[256, 128, 64, 32, 16, 8].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </Select>
+            }}
+          />
         </Field>
       )}
       {f === 'ico' && (
@@ -296,13 +283,12 @@ function ResizeSection() {
         <p className="note">Icons are sized by the icon sizes above.</p>
       ) : (
         <>
-          <Select aria-label="Resize mode" value={r.mode} onChange={(e) => set('mode', e.target.value as ResizeMode)}>
-            {RESIZE_MODES.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </Select>
+          <Select<ResizeMode>
+            aria-label="Resize mode"
+            value={r.mode}
+            items={RESIZE_MODES.map((m) => ({ value: m.value, label: m.label }))}
+            onValueChange={(v) => v && set('mode', v)}
+          />
           {r.mode !== 'none' && (
             <div className="inline-fields">
               {r.mode === 'longEdge' && (
@@ -367,12 +353,16 @@ function ResizeSection() {
           )}
           {r.mode !== 'none' && (
             <Field label="Filter">
-              <Select value={r.method} onChange={(e) => set('method', e.target.value as Settings['resize']['method'])}>
-                <option value="lanczos3">Lanczos (sharp)</option>
-                <option value="mitchell">Mitchell (balanced)</option>
-                <option value="catrom">Catmull-Rom</option>
-                <option value="triangle">Bilinear (soft)</option>
-              </Select>
+              <Select<Settings['resize']['method']>
+                value={r.method}
+                items={[
+                  { value: 'lanczos3', label: 'Lanczos (sharp)' },
+                  { value: 'mitchell', label: 'Mitchell (balanced)' },
+                  { value: 'catrom', label: 'Catmull-Rom' },
+                  { value: 'triangle', label: 'Bilinear (soft)' },
+                ]}
+                onValueChange={(v) => v && set('method', v)}
+              />
             </Field>
           )}
         </>
@@ -421,7 +411,6 @@ function RenameSection() {
     <Section title="Rename">
       <Input
         ref={inputRef}
-        inputClassName="jt-mono"
         aria-label="Name template"
         value={rename.template}
         spellCheck={false}
@@ -567,22 +556,26 @@ function OutputSection() {
       />
       {o.destination === 'folder' && (
         <Field label="If a file already exists">
-          <Select value={o.conflict} onChange={(e) => set('conflict', e.target.value as Settings['output']['conflict'])}>
-            <option value="rename">Add a number</option>
-            <option value="overwrite">Overwrite it</option>
-            <option value="skip">Skip</option>
-          </Select>
+          <Select<Settings['output']['conflict']>
+            value={o.conflict}
+            items={[
+              { value: 'rename', label: 'Add a number' },
+              { value: 'overwrite', label: 'Overwrite it' },
+              { value: 'skip', label: 'Skip' },
+            ]}
+            onValueChange={(v) => v && set('conflict', v)}
+          />
         </Field>
       )}
       <Field label="Parallel workers" description={`This device reports ${cores} cores. Lowers itself if memory runs out.`}>
-        <Select value={workers} onChange={(e) => update((d) => void (d.workers = Number(e.target.value)))}>
-          <option value={0}>Auto ({auto})</option>
-          {Array.from({ length: Math.min(cores, 16) }, (_, i) => i + 1).map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </Select>
+        <Select
+          value={String(workers)}
+          items={[
+            { value: '0', label: `Auto (${auto})` },
+            ...Array.from({ length: Math.min(cores, 16) }, (_, i) => String(i + 1)),
+          ]}
+          onValueChange={(v) => v !== null && update((d) => void (d.workers = Number(v)))}
+        />
       </Field>
     </Section>
   )

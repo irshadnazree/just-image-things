@@ -15,7 +15,7 @@ export function navigate(to: string) {
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
-export function handleNavClick(event: MouseEvent<HTMLAnchorElement>, to: string) {
+export function handleNavClick(event: MouseEvent<HTMLElement>, to: string) {
   if (
     event.defaultPrevented ||
     event.button !== 0 ||
