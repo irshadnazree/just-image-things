@@ -348,14 +348,12 @@ export default function GeneratePage() {
                 onChange={(e) => setTargetValue(e.target.value)}
               />
             </Field>
-            <Select
+            <Select<SizeUnit>
               aria-label="Target size unit"
               value={targetUnit}
-              onChange={(e) => setTargetUnit(e.target.value as SizeUnit)}
-            >
-              <option value="KB">KB</option>
-              <option value="MB">MB</option>
-            </Select>
+              items={['KB', 'MB']}
+              onValueChange={(v) => v && setTargetUnit(v)}
+            />
             {targetValue !== '' && (
               <Button size="sm" variant="ghost" onClick={() => setTargetValue('')}>
                 Clear

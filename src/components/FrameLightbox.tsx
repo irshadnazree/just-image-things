@@ -118,13 +118,13 @@ export function FrameLightbox({
       <DialogContent
         className="lightbox"
         showClose={false}
-        initialFocus={closeButtonRef}
+        initialFocus={() => closeButtonRef.current}
         aria-label={`${fullLabel} preview`}
       >
         <div className="lightbox-bar">
           <div className="lightbox-info jt-num">
             <strong>{fullLabel}</strong>
-            <span className="jt-mono jt-muted">{formatTimecode(frame.timestamp)}</span>
+            <span className="jt-num jt-muted">{formatTimecode(frame.timestamp)}</span>
             <span className="jt-muted">
               {meta.width}×{meta.height}
             </span>

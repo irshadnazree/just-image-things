@@ -218,7 +218,7 @@ export function FrameGrid({
                     <span className="frame-num" title={fullLabel}>
                       {label}
                     </span>
-                    <span className="frame-ts jt-mono jt-muted">{formatTimecode(frame.timestamp)}</span>
+                    <span className="frame-ts jt-num jt-muted">{formatTimecode(frame.timestamp)}</span>
                   </div>
                 </Surface>
               )

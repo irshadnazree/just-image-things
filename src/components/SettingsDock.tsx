@@ -20,8 +20,8 @@ export function SettingsDock({
   const isPhone = useIsPhone()
   if (isPhone) {
     return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="right" className="settings-sheet">
+      <Sheet side="right" open={open} onOpenChange={onOpenChange}>
+        <SheetContent className="settings-sheet">
           <SheetTitle>{title}</SheetTitle>
           <div className="settings" id="settings">
             {children}
