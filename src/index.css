@@ -1,22 +1,9 @@
 /*
  * Theme, tokens and every control come from just-things-ui (imported before this file in
- * main.tsx). This file sets the accent and arranges the page; colours, type, spacing and
- * layers use the --jt-* tokens.
+ * main.tsx). The Often Orange palette is picked by data-jt-palette on <html>, so this file sets
+ * no accent and only arranges the page; colours, type, spacing and layers use the --jt-* tokens.
  */
 :root {
-  /*
-   * Shared just ___ things accent. White on #00AB98 is 2.9:1, so the ink is dark (5.9:1).
-   * The package's default accent text (92% accent) is 3.4:1 on paper, and a focus ring in the
-   * raw accent is 2.4:1 on the base, so both use a deeper mix in light mode.
-   */
-  --jt-accent: #00ab98;
-  --jt-accent-ink: #04201d;
-  --jt-accent-text: light-dark(
-    color-mix(in oklab, var(--jt-accent) 75%, black),
-    color-mix(in oklab, var(--jt-accent) 80%, white)
-  );
-  --jt-focus-color: var(--jt-accent-text);
-
   /* Transparency checkerboard behind previews. */
   --checker-a: light-dark(#ececea, #1d1f23);
   --checker-b: light-dark(#ffffff, #25282d);
@@ -626,7 +613,7 @@ fieldset:disabled {
 }
 .row.is-selected {
   background: color-mix(in oklab, var(--jt-ink) 8%, var(--jt-base));
-  box-shadow: inset 3px 0 0 var(--jt-accent);
+  box-shadow: inset 3px 0 0 var(--jt-accent-2);
 }
 
 .status {
@@ -897,7 +884,7 @@ fieldset:disabled {
 }
 
 .video-selected-pill {
-  color: var(--jt-accent-text);
+  color: var(--jt-accent-2-text);
   font-weight: 600;
 }
 
@@ -939,8 +926,8 @@ fieldset:disabled {
 }
 
 .frame-card.is-selected {
-  border-color: var(--jt-accent);
-  box-shadow: 0 0 0 2px var(--jt-accent-soft);
+  border-color: var(--jt-accent-2);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--jt-accent-2) 12%, transparent);
 }
 
 .frame-card-hit {
@@ -983,7 +970,7 @@ fieldset:disabled {
   background: rgb(0 0 0 / 0.45);
   display: grid;
   place-items: center;
-  color: var(--jt-accent-ink);
+  color: var(--jt-accent-2-ink);
   opacity: 0.72;
   transition:
     opacity var(--jt-duration-fast) var(--jt-ease),
@@ -998,8 +985,8 @@ fieldset:disabled {
 }
 
 .frame-check.is-checked {
-  background: var(--jt-accent);
-  border-color: var(--jt-accent);
+  background: var(--jt-accent-2);
+  border-color: var(--jt-accent-2);
 }
 
 .frame-kf-tag {
