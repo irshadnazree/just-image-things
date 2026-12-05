@@ -6,7 +6,7 @@ import {
   Input,
   InputDisposedError,
 } from 'mediabunny'
-import type { InputVideoTrack } from 'mediabunny'
+import type { InputVideoTrack, WrappedCanvas } from 'mediabunny'
 import {
   FRAME_EXPORT_FORMATS,
   clampTimeRange,
@@ -15,16 +15,41 @@ import {
   estimateFrameCount,
 } from '../lib/video-frames'
 import type { FrameExportFormat, VideoMetadata } from '../lib/video-frames'
+import { FrameRenderCursor, RenderCursorIdleTimer } from './render-cursor'
+import type { DecoderHardwarePreference } from './render-cursor'
+import {
+  decideDecodeRetry,
+  runResumableRangeExtract,
+  runResumableTimestampExport,
+  runResumableTimestampExtract,
+} from './video-decode'
+import type { DecodeRetryState, ExtractedFrameStep } from './video-decode'
 import type { ExtractedFrameChunk, VideoWorkerRequest, VideoWorkerResponse } from './video.protocol'
 
 const BATCH_SIZE = 12
 const BATCH_FLUSH_MS = 45
 const MAX_EXPORT_IN_FLIGHT = 3
+const FULL_RES_CANVAS_POOL_SIZE = 3
+const RENDER_CURSOR_IDLE_MS = 10_000
 
 let currentInput: Input | null = null
 let currentTrack: InputVideoTrack | null = null
 let currentMeta: VideoMetadata | null = null
-let fullResSink: CanvasSink | null = null
+let hardwareAcceleration: DecoderHardwarePreference = 'no-preference'
+let fullResSink: {
+  sink: CanvasSink
+  track: InputVideoTrack
+  hasAlpha: boolean
+  accel: DecoderHardwarePreference
+} | null = null
+let renderQueue: Promise<void> = Promise.resolve()
+const renderCursor = new FrameRenderCursor<InputVideoTrack, WrappedCanvas>()
+const renderCursorIdleTimer = new RenderCursorIdleTimer(RENDER_CURSOR_IDLE_MS, (isStillIdle) => {
+  enqueueRender(async () => {
+    if (!isStillIdle()) { return }
+    await renderCursor.close()
+  })
+})
 let latestOpenId = 0
 let latestPreviewRenderId = 0
 let thumbMime: 'image/webp' | 'image/jpeg' = 'image/webp'
@@ -46,6 +71,14 @@ function post(message: VideoWorkerResponse, transfer?: Array<Transferable>) {
   } else {
     self.postMessage(message)
   }
+}
+
+function enqueueRender(task: () => Promise<void>) {
+  renderQueue = renderQueue.then(task, task)
+}
+
+function isInputDisposedError(error: unknown): boolean {
+  return error instanceof InputDisposedError
 }
 
 function disposeInputSafely(input: Input | null) {
@@ -72,17 +105,51 @@ function disposeCurrent() {
   currentTrack = null
   currentMeta = null
   fullResSink = null
+  hardwareAcceleration = 'no-preference'
+  renderCursorIdleTimer.reset()
+  void renderCursor.close()
   for (const id of exportFlow.keys()) {
     wakeExportWaiter(id)
   }
   disposeInputSafely(input)
 }
 
-function getFullResSink(track: InputVideoTrack, hasAlpha: boolean): CanvasSink {
-  if (!fullResSink) {
-    fullResSink = new CanvasSink(track, { alpha: hasAlpha, poolSize: 2 })
+function switchToSoftwareDecoder(track: InputVideoTrack, inRenderQueue: boolean) {
+  if (currentTrack !== track) { return }
+  hardwareAcceleration = 'prefer-software'
+  fullResSink = null
+  if (!inRenderQueue) {
+    enqueueRender(async () => {
+      if (renderCursor.matches(track, 'no-preference')) {
+        await renderCursor.close()
+      }
+    })
   }
-  return fullResSink
+}
+
+function getFullResSink(
+  track: InputVideoTrack,
+  hasAlpha: boolean,
+  accel: DecoderHardwarePreference,
+): CanvasSink {
+  if (
+    !fullResSink ||
+    fullResSink.track !== track ||
+    fullResSink.hasAlpha !== hasAlpha ||
+    fullResSink.accel !== accel
+  ) {
+    fullResSink = {
+      sink: new CanvasSink(track, {
+        alpha: hasAlpha,
+        poolSize: FULL_RES_CANVAS_POOL_SIZE,
+        decoderOptions: { hardwareAcceleration: accel },
+      }),
+      track,
+      hasAlpha,
+      accel,
+    }
+  }
+  return fullResSink.sink
 }
 
 async function canvasToBlob(
@@ -261,6 +328,7 @@ async function handleOpen(id: number, file: File) {
     currentTrack = track
     currentMeta = metadata
     fullResSink = null
+    hardwareAcceleration = 'no-preference'
     post({ type: 'opened', id, metadata })
   } catch (error) {
     disposeInputSafely(input)
@@ -287,13 +355,6 @@ async function handleExtract(req: Extract<VideoWorkerRequest, { type: 'extract' 
   const absStart = meta.firstTimestamp + range.start
   const absEnd = meta.firstTimestamp + range.end
   const thumbSize = computeThumbnailSize(meta.width, meta.height, req.thumbMaxWidth)
-  const sink = new CanvasSink(track, {
-    width: thumbSize.width,
-    height: thumbSize.height,
-    fit: 'contain',
-    alpha: meta.hasAlpha,
-    poolSize: 4,
-  })
 
   let totalEstimate = estimateFrameCount(meta, req.mode, req.fps, req.everyN, range.start, range.end)
   if (totalEstimate !== null && totalEstimate > req.maxFrames) {
@@ -301,6 +362,7 @@ async function handleExtract(req: Extract<VideoWorkerRequest, { type: 'extract' 
   }
 
   let extractedCount = 0
+  let postedCount = 0
   let truncated = false
   let cancelled = false
   let batch: Array<ExtractedFrameChunk> = []
@@ -308,6 +370,7 @@ async function handleExtract(req: Extract<VideoWorkerRequest, { type: 'extract' 
 
   const flush = () => {
     if (batch.length === 0) { return }
+    const batchCount = batch.length
     post({
       type: 'frames-batch',
       id: req.id,
@@ -315,11 +378,49 @@ async function handleExtract(req: Extract<VideoWorkerRequest, { type: 'extract' 
       extractedCount,
       totalEstimate,
     })
+    postedCount += batchCount
     batch = []
     lastFlush = performance.now()
   }
 
   const isCancelled = () => cancelledIds.has(req.id) || currentTrack !== track
+  const onSwitchToSoftware = () => switchToSoftwareDecoder(track, false)
+
+  const createThumbSink = (accel: DecoderHardwarePreference) =>
+    new CanvasSink(track, {
+      width: thumbSize.width,
+      height: thumbSize.height,
+      fit: 'contain',
+      alpha: meta.hasAlpha,
+      poolSize: 4,
+      decoderOptions: { hardwareAcceleration: accel },
+    })
+
+  const pushExtractedFrame = async (
+    step: ExtractedFrameStep<WrappedCanvas>,
+    isKeyframe?: boolean,
+  ) => {
+    const blob = await encodeThumbnail(step.frame.canvas)
+    if (isCancelled()) { return }
+    extractedCount = step.extractedCount
+    const relTs = Math.max(0, step.frame.timestamp - meta.firstTimestamp)
+    const chunk: ExtractedFrameChunk = {
+      index: step.index,
+      frameNumber: step.frameNumber,
+      numbering: step.numbering,
+      timestamp: relTs,
+      sourceTimestamp: step.frame.timestamp,
+      duration: step.frame.duration,
+      blob,
+    }
+    if (isKeyframe) {
+      chunk.isKeyframe = true
+    }
+    batch.push(chunk)
+    if (batch.length >= BATCH_SIZE || performance.now() - lastFlush >= BATCH_FLUSH_MS) {
+      flush()
+    }
+  }
 
   try {
     if (req.mode === 'keyframes') {
@@ -353,112 +454,51 @@ async function handleExtract(req: Extract<VideoWorkerRequest, { type: 'extract' 
 
       if (!cancelled) {
         totalEstimate = sortedKeys.length
-        let lastEmittedPts = Number.NEGATIVE_INFINITY
-        const iter = sink.canvasesAtTimestamps(sortedKeys)
-        try {
-          for await (const wrapped of iter) {
-            if (isCancelled()) {
-              cancelled = true
-              break
-            }
-            if (!wrapped || Math.abs(wrapped.timestamp - lastEmittedPts) < 1e-5) { continue }
-            lastEmittedPts = wrapped.timestamp
-            const blob = await encodeThumbnail(wrapped.canvas)
-            const index = extractedCount
-            extractedCount += 1
-            const relTs = Math.max(0, wrapped.timestamp - meta.firstTimestamp)
-            batch.push({
-              index,
-              frameNumber: index + 1,
-              numbering: 'sample',
-              timestamp: relTs,
-              sourceTimestamp: wrapped.timestamp,
-              duration: wrapped.duration,
-              isKeyframe: true,
-              blob,
-            })
-            if (batch.length >= BATCH_SIZE || performance.now() - lastFlush >= BATCH_FLUSH_MS) {
-              flush()
-            }
-          }
-        } finally {
-          await iter.return()
-        }
+        const result = await runResumableTimestampExtract({
+          timestamps: sortedKeys,
+          initialAccel: hardwareAcceleration,
+          createIterator: (remaining, accel) => createThumbSink(accel).canvasesAtTimestamps(remaining),
+          onFrame: (step) => pushExtractedFrame(step, true),
+          isCancelled,
+          isDisposedError: isInputDisposedError,
+          onSwitchToSoftware,
+        })
+        cancelled = result.cancelled
       }
     } else if (req.mode === 'fps') {
       const sampled = computeSampleTimestamps(range.start, range.end, req.fps, req.maxFrames)
       truncated = sampled.truncated
       totalEstimate = sampled.timestamps.length
       const absTimestamps = sampled.timestamps.map((t) => meta.firstTimestamp + t)
-      let lastEmittedPts = Number.NEGATIVE_INFINITY
-      const iter = sink.canvasesAtTimestamps(absTimestamps)
-      try {
-        for await (const wrapped of iter) {
-          if (isCancelled()) {
-            cancelled = true
-            break
-          }
-          if (!wrapped || Math.abs(wrapped.timestamp - lastEmittedPts) < 1e-5) { continue }
-          lastEmittedPts = wrapped.timestamp
-          const blob = await encodeThumbnail(wrapped.canvas)
-          const index = extractedCount
-          extractedCount += 1
-          const relTs = Math.max(0, wrapped.timestamp - meta.firstTimestamp)
-          batch.push({
-            index,
-            frameNumber: index + 1,
-            numbering: 'sample',
-            timestamp: relTs,
-            sourceTimestamp: wrapped.timestamp,
-            duration: wrapped.duration,
-            blob,
-          })
-          if (batch.length >= BATCH_SIZE || performance.now() - lastFlush >= BATCH_FLUSH_MS) {
-            flush()
-          }
-        }
-      } finally {
-        await iter.return()
-      }
+      const result = await runResumableTimestampExtract({
+        timestamps: absTimestamps,
+        initialAccel: hardwareAcceleration,
+        createIterator: (remaining, accel) => createThumbSink(accel).canvasesAtTimestamps(remaining),
+        onFrame: (step) => pushExtractedFrame(step),
+        isCancelled,
+        isDisposedError: isInputDisposedError,
+        onSwitchToSoftware,
+      })
+      cancelled = result.cancelled
     } else {
       const stride = req.mode === 'every-n' ? Math.max(1, Math.round(req.everyN)) : 1
       const fromClipStart = range.start <= 1e-4
       const endExclusive = range.end >= meta.duration - 1e-4 ? undefined : absEnd + 1e-4
-      const iter = sink.canvases(absStart, endExclusive)
-      let seen = 0
-      try {
-        for await (const wrapped of iter) {
-          if (isCancelled()) {
-            cancelled = true
-            break
-          }
-          const keep = seen % stride === 0
-          seen += 1
-          if (!keep) { continue }
-          if (extractedCount >= req.maxFrames) {
-            truncated = true
-            break
-          }
-          const blob = await encodeThumbnail(wrapped.canvas)
-          const index = extractedCount
-          extractedCount += 1
-          const relTs = Math.max(0, wrapped.timestamp - meta.firstTimestamp)
-          batch.push({
-            index,
-            frameNumber: fromClipStart ? seen : index + 1,
-            numbering: fromClipStart ? 'frame' : 'sample',
-            timestamp: relTs,
-            sourceTimestamp: wrapped.timestamp,
-            duration: wrapped.duration,
-            blob,
-          })
-          if (batch.length >= BATCH_SIZE || performance.now() - lastFlush >= BATCH_FLUSH_MS) {
-            flush()
-          }
-        }
-      } finally {
-        await iter.return()
-      }
+      const result = await runResumableRangeExtract({
+        startTimestamp: absStart,
+        endTimestamp: endExclusive,
+        stride,
+        maxFrames: req.maxFrames,
+        fromClipStart,
+        initialAccel: hardwareAcceleration,
+        createIterator: (resumeStart, endTs, accel) => createThumbSink(accel).canvases(resumeStart, endTs),
+        onFrame: (step) => pushExtractedFrame(step),
+        isCancelled,
+        isDisposedError: isInputDisposedError,
+        onSwitchToSoftware,
+      })
+      truncated = result.truncated
+      cancelled = result.cancelled
     }
 
     flush()
@@ -483,11 +523,12 @@ async function handleExtract(req: Extract<VideoWorkerRequest, { type: 'extract' 
       })
       return
     }
+    flush()
     post({
       type: 'error',
       id: req.id,
       message: error instanceof Error ? error.message : String(error),
-      decodeFailed: extractedCount === 0,
+      decodeFailed: postedCount === 0,
     })
   } finally {
     activeJobIds.delete(req.id)
@@ -495,7 +536,7 @@ async function handleExtract(req: Extract<VideoWorkerRequest, { type: 'extract' 
   }
 }
 
-async function handleRenderFrame(req: Extract<VideoWorkerRequest, { type: 'render-frame' }>) {
+function enqueueRenderFrame(req: Extract<VideoWorkerRequest, { type: 'render-frame' }>) {
   const track = currentTrack
   const meta = currentMeta
   if (!track || !meta) {
@@ -508,6 +549,16 @@ async function handleRenderFrame(req: Extract<VideoWorkerRequest, { type: 'rende
     latestPreviewRenderId = req.id
   }
 
+  const activityGen = renderCursorIdleTimer.markActive()
+  enqueueRender(() => executeRenderFrame(req, track, meta, activityGen))
+}
+
+async function executeRenderFrame(
+  req: Extract<VideoWorkerRequest, { type: 'render-frame' }>,
+  track: InputVideoTrack,
+  meta: VideoMetadata,
+  activityGen: number,
+) {
   const isStale = () =>
     cancelledIds.has(req.id) ||
     currentTrack !== track ||
@@ -519,8 +570,59 @@ async function handleRenderFrame(req: Extract<VideoWorkerRequest, { type: 'rende
       post({ type: 'render-cancelled', id: req.id })
       return
     }
-    const sink = getFullResSink(track, meta.hasAlpha)
-    const wrapped = await sink.getCanvas(req.sourceTimestamp)
+
+    const retryState: DecodeRetryState = {
+      attemptAccel: hardwareAcceleration,
+      retriedSameAccel: false,
+      switchedToSoftware: false,
+    }
+    let wrapped: WrappedCanvas | null = null
+    while (true) {
+      const attemptAccel = retryState.attemptAccel
+      const sink = getFullResSink(track, meta.hasAlpha, attemptAccel)
+      const packetSink = new EncodedPacketSink(track)
+      try {
+        const result = await renderCursor.seek(
+          track,
+          attemptAccel,
+          {
+            canvases: (startTimestamp) => sink.canvases(startTimestamp),
+            getCanvas: (timestamp) => sink.getCanvas(timestamp),
+            getKeyTimestamp: async (timestamp) => {
+              const packet = await packetSink.getKeyPacket(timestamp, { metadataOnly: true })
+              return packet ? packet.timestamp : null
+            },
+          },
+          req.sourceTimestamp,
+          isStale,
+          () => currentTrack === track && hardwareAcceleration === attemptAccel,
+        )
+        if (result.kind === 'cancelled') {
+          post({ type: 'render-cancelled', id: req.id })
+          return
+        }
+        wrapped = result.frame
+        break
+      } catch (error) {
+        const fromReusedCursor = renderCursor.lastSeekReused
+        await renderCursor.close()
+        if (error instanceof InputDisposedError || isStale()) {
+          post({ type: 'render-cancelled', id: req.id })
+          return
+        }
+        const action = decideDecodeRetry(error, retryState, { fromReusedCursor })
+        if (action.kind === 'retry-same-accel') {
+          fullResSink = null
+          continue
+        }
+        if (action.kind === 'switch-software') {
+          switchToSoftwareDecoder(track, true)
+          continue
+        }
+        throw error
+      }
+    }
+
     if (isStale()) {
       post({ type: 'render-cancelled', id: req.id })
       return
@@ -560,6 +662,7 @@ async function handleRenderFrame(req: Extract<VideoWorkerRequest, { type: 'rende
   } finally {
     activeJobIds.delete(req.id)
     cancelledIds.delete(req.id)
+    renderCursorIdleTimer.armIfIdle(activityGen, currentTrack === track && renderCursor.isOpen)
   }
 }
 
@@ -576,34 +679,30 @@ async function handleExportFrames(req: Extract<VideoWorkerRequest, { type: 'expo
   exportFlow.set(req.id, flow)
 
   const started = performance.now()
-  const sorted = [...req.items].sort((a, b) => a.sourceTimestamp - b.sourceTimestamp || a.index - b.index)
-  const sink = new CanvasSink(track, { alpha: meta.hasAlpha, poolSize: 2 })
   let count = 0
-  let cancelled = false
 
   const isCancelled = () => cancelledIds.has(req.id) || currentTrack !== track
 
   try {
-    const iter = sink.canvasesAtTimestamps(sorted.map((item) => item.sourceTimestamp))
-    try {
-      let cursor = 0
-      for await (const wrapped of iter) {
-        const item = sorted[cursor]
-        cursor += 1
-        if (isCancelled()) {
-          cancelled = true
-          break
-        }
-        if (!wrapped || !item) { continue }
-
+    const result = await runResumableTimestampExport({
+      items: req.items,
+      initialAccel: hardwareAcceleration,
+      createIterator: (remaining, accel) => {
+        const sink = new CanvasSink(track, {
+          alpha: meta.hasAlpha,
+          poolSize: 2,
+          decoderOptions: { hardwareAcceleration: accel },
+        })
+        return sink.canvasesAtTimestamps(remaining.map((item) => item.sourceTimestamp))
+      },
+      onItem: async (item, wrapped) => {
         while (flow.inFlight >= MAX_EXPORT_IN_FLIGHT && !isCancelled()) {
           await new Promise<void>((resolve) => {
             flow.waiter = resolve
           })
         }
         if (isCancelled()) {
-          cancelled = true
-          break
+          return
         }
 
         const blob = await encodeExportCanvas(wrapped.canvas, req.format, req.quality, {
@@ -611,8 +710,7 @@ async function handleExportFrames(req: Extract<VideoWorkerRequest, { type: 'expo
         })
         const bytes = await blob.arrayBuffer()
         if (isCancelled()) {
-          cancelled = true
-          break
+          return
         }
 
         flow.inFlight += 1
@@ -629,15 +727,16 @@ async function handleExportFrames(req: Extract<VideoWorkerRequest, { type: 'expo
           },
           [bytes],
         )
-      }
-    } finally {
-      await iter.return()
-    }
+      },
+      isCancelled,
+      isDisposedError: isInputDisposedError,
+      onSwitchToSoftware: () => switchToSoftwareDecoder(track, false),
+    })
     post({
       type: 'export-done',
       id: req.id,
       count,
-      cancelled,
+      cancelled: result.cancelled,
       ms: performance.now() - started,
     })
   } catch (error) {
@@ -696,7 +795,7 @@ self.onmessage = (event: MessageEvent<VideoWorkerRequest>) => {
     return
   }
   if (req.type === 'render-frame') {
-    void handleRenderFrame(req)
+    enqueueRenderFrame(req)
     return
   }
   if (req.type === 'export-frames') {
