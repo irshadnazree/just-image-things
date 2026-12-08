@@ -1,3 +1,4 @@
+import { Surface } from '@irshadnazree/just-things-ui'
 import { useStore } from './app/store'
 import { FileList } from './components/FileList'
 import { DropOverlay, IntakeEmpty } from './components/Intake'
@@ -15,20 +16,19 @@ export default function App() {
   return (
     <div className="app">
       <SiteHeader current="/" badgeTitle="Images are processed with WebAssembly in your browser" />
-      <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} footer={<RunBar />}>
         <SettingsPanel />
       </SettingsDock>
       <main className="main">
         {hasItems ? (
-          <>
+          <Surface padding="none" className="workspace">
             <Preview />
             <FileList />
-          </>
+          </Surface>
         ) : (
           <IntakeEmpty />
         )}
       </main>
-      <RunBar />
       <DropOverlay />
     </div>
   )

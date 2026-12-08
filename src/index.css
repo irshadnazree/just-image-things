@@ -20,8 +20,13 @@ body,
   margin: 0;
 }
 
+/* The page canvas carries the palette's ambient bloom (top left) and glow (bottom right), as in the just-things-ui playground. */
 body {
-  background: var(--jt-base);
+  background:
+    radial-gradient(70% 50% at 0% 0%, color-mix(in oklab, var(--jt-ambient) 8%, transparent), transparent 70%),
+    radial-gradient(60% 60% at 100% 100%, color-mix(in oklab, var(--jt-glow) 80%, transparent), transparent 70%),
+    var(--jt-base);
+  background-attachment: fixed;
   color: var(--jt-ink);
   font-family: var(--jt-font-sans);
   font-size: var(--jt-text-base);
@@ -53,21 +58,41 @@ code {
   flex: 1;
 }
 
-:focus-visible {
+:where(:focus-visible) {
   outline: 2px solid var(--jt-focus-color);
   outline-offset: 2px;
 }
 
 /* ---------- layout ---------- */
 
+/* The big cards are slightly see-through so the page gradient shows behind them. */
+.sidebar,
+.workspace,
+.empty-surface {
+  --jt-surface-bg: color-mix(in oklab, var(--jt-paper) 72%, transparent);
+}
+
+@property --settings-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes settings-fade {
+  from {
+    --settings-fade: 80px;
+  }
+  to {
+    --settings-fade: 0px;
+  }
+}
+
 .app {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: 360px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas:
     'top top'
-    'side main'
-    'run main';
+    'side main';
   height: 100%;
 }
 
@@ -81,7 +106,7 @@ code {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--jt-paper);
+  overflow: hidden;
 }
 
 .main {
@@ -92,12 +117,72 @@ code {
   min-width: 0;
 }
 
-/* Settings scroll underneath the run bar; a soft edge shows there is more above it. */
+/*
+ * Wide screens: the page never scrolls. Settings sit in an inset card (a Surface) whose settings
+ * area scrolls on its own above the run bar; the work area keeps its own internal scrolling.
+ */
 @media (min-width: 721px) {
-  .run-bar {
+  html,
+  body,
+  #root {
+    overflow: hidden;
+  }
+  .app {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .sidebar {
+    margin: var(--jt-space-4) 0 var(--jt-space-4) var(--jt-space-4);
+  }
+  .main {
+    min-height: 0;
+    overflow: hidden;
+  }
+  /*
+   * The settings scroll inside the card with a hidden scrollbar and fade out above the run bar.
+   * The extra bottom padding lets the last setting scroll clear of the fade. Positioned so the
+   * hidden form inputs of the controls stay inside the scroll area instead of stretching the page.
+   * Scoped to the card so it outranks the base .settings padding further down.
+   */
+  .sidebar .settings {
     position: relative;
-    z-index: 1;
-    box-shadow: 0 -12px 18px -14px rgb(0 0 0 / 0.55);
+    min-height: 0;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    --settings-fade: 80px;
+    padding-bottom: 80px;
+    scroll-padding-bottom: 80px;
+    overflow-anchor: none;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--settings-fade)), transparent);
+  }
+  /*
+   * Where scroll-driven animations exist, the fade shrinks away over the last 80px of scrolling, so
+   * the end of the list needs no extra room and nothing is faded when there is nothing to scroll.
+   */
+  @supports (animation-timeline: scroll()) {
+    .sidebar .settings {
+      --settings-fade: 0px;
+      padding-bottom: var(--jt-space-4);
+      scroll-padding-bottom: var(--jt-space-4);
+      animation: settings-fade linear both;
+      animation-timeline: scroll(self);
+      animation-range: calc(100% - 80px) 100%;
+    }
+  }
+  .sidebar .settings::-webkit-scrollbar {
+    display: none;
+  }
+  /* In the card the run bar is part of it: no glass, divider or shadow, and the card's corners for its controls. */
+  .sidebar .run-bar {
+    --jt-radius-control: inherit;
+    --jt-radius-nest: inherit;
+    padding: 0 var(--jt-space-4) var(--jt-space-4);
+    border: 0;
+    border-radius: 0;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
   }
 }
 
@@ -135,6 +220,10 @@ code {
   padding: var(--jt-space-3) var(--jt-space-4) var(--jt-space-2);
 }
 /* In the phone sheet, the sheet itself scrolls and pads. */
+/* Scroll anchoring would lock onto a node inside a collapsing accordion panel and jump; let the list follow the animation instead. */
+.settings-sheet {
+  overflow-anchor: none;
+}
 .settings-sheet .settings {
   flex: none;
   overflow: visible;
@@ -172,16 +261,35 @@ code {
   gap: 12px;
 }
 
+/* Advanced is a just-things-ui Accordion in its own card (Surface), set apart from the sections above. */
+.advanced {
+  margin-top: var(--jt-space-2);
+}
+/* Contains the controls' hidden form inputs, so they collapse with the panel instead of holding the scroll height open. */
+.advanced-body {
+  position: relative;
+}
+.advanced-body > .section:first-child {
+  padding-top: var(--jt-space-1);
+}
+
 .note {
   margin: 0;
   font-size: var(--jt-text-md);
   color: var(--jt-ink-muted);
 }
 
+/* Rename tokens: two full rows on the same 4-column grid as the format chips, {name} spanning two. */
 .chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--jt-space-1-5);
+}
+.chip-row > * {
+  min-width: 0;
+}
+.chip-row > :first-child {
+  grid-column: span 2;
 }
 
 /* No colour picker in just-things-ui yet, so the native one stays. */
@@ -244,7 +352,6 @@ fieldset:disabled {
 /* ---------- run bar ---------- */
 
 .run-bar {
-  grid-area: run;
   display: flex;
   flex-direction: column;
   gap: var(--jt-space-2);
@@ -321,10 +428,39 @@ fieldset:disabled {
 
 /* ---------- empty state ---------- */
 
+/* Loaded work areas (convert queue, generator preview, video frames) sit in the same inset card as the empty state. */
+.workspace {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0 18px 18px;
+}
+@media (min-width: 721px) {
+  .workspace {
+    margin: var(--jt-space-4);
+  }
+}
+@media (max-width: 720px) {
+  .workspace {
+    flex: 1 0 auto;
+  }
+}
+
 .empty {
   flex: 1;
   display: flex;
   padding: 0 18px 18px;
+}
+/* Matches the settings card's inset so both cards line up top and bottom with an even gap. */
+@media (min-width: 721px) {
+  .empty {
+    min-height: 0;
+    overflow: hidden;
+    padding: var(--jt-space-4);
+  }
 }
 /* The whole pane is the drop target, so it is drawn as one surface rather than a box in a void. */
 .empty-surface {
@@ -369,7 +505,7 @@ fieldset:disabled {
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  min-height: 240px;
+  min-height: min(240px, 40%);
   border-bottom: 1px solid var(--jt-line);
 }
 .preview.is-collapsed {
@@ -384,7 +520,6 @@ fieldset:disabled {
   gap: 8px;
   padding: 7px 12px 7px 16px;
   border-bottom: 1px solid var(--jt-line);
-  background: var(--jt-paper);
   font-size: 13px;
   min-height: 42px;
 }
@@ -500,7 +635,6 @@ fieldset:disabled {
   gap: 6px 14px;
   padding: 8px 16px;
   font-size: 12.5px;
-  background: var(--jt-paper);
   border-top: 1px solid var(--jt-line);
   min-height: 36px;
 }
@@ -722,7 +856,7 @@ fieldset:disabled {
 /* Tablets and small laptops keep two columns with a narrower panel and fewer list columns. */
 @media (min-width: 721px) and (max-width: 1100px) {
   .app {
-    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-columns: 316px minmax(0, 1fr);
   }
   .row {
     grid-template-columns: 14px minmax(0, 1fr) 64px minmax(110px, auto) 28px;
@@ -893,7 +1027,6 @@ fieldset:disabled {
   min-height: 0;
   overflow-y: auto;
   position: relative;
-  background: var(--jt-base);
 }
 
 .frame-grid-spacer {

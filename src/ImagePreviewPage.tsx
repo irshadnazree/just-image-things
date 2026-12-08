@@ -691,6 +691,81 @@ export default function ImagePreviewPage() {
     .filter(Boolean)
     .join(' · ')
 
+  const runBar = (
+    <Glass level="chrome" className={`run-bar ${!meta ? 'is-empty' : ''}`}>
+      {extracting ? (
+        <>
+          <Progress
+            aria-label="Extracting video frames"
+            value={extractEstimate ? Math.min(frames.length, extractEstimate) : null}
+            max={extractEstimate ?? 1}
+          />
+          <div className="run-stats jt-num" role="status" aria-live="polite">
+            <span>
+              <strong>{frames.length.toLocaleString()}</strong>
+              {extractEstimate ? ` / ~${extractEstimate.toLocaleString()}` : ''} frames decoded
+            </span>
+            <span className="jt-muted">
+              {meta?.engine === 'webcodecs' ? 'Hardware-accelerated WebCodecs worker' : 'Browser video decoder'}
+            </span>
+          </div>
+          <Button className="run-button" onClick={handleStopExtract}>
+            Stop extraction
+          </Button>
+        </>
+      ) : exporting ? (
+        <>
+          <Progress
+            aria-label="Exporting selected frames"
+            value={exportProgress.done}
+            max={Math.max(1, exportProgress.total)}
+          />
+          <div className="run-stats jt-num" role="status" aria-live="polite">
+            <span>
+              Exporting <strong>{exportProgress.done}</strong> of {exportProgress.total} frames
+            </span>
+            <span className="jt-muted">Rendering full resolution ({meta ? `${meta.width}×${meta.height}` : ''})</span>
+          </div>
+          <Button className="run-button" onClick={() => engine.cancelExport()}>
+            Cancel
+          </Button>
+        </>
+      ) : (
+        <>
+          <div className="run-settings">
+            <span className="run-settings-text">{settingsSummary}</span>
+            <Button size="sm" onClick={() => setSettingsOpen(true)}>
+              Settings
+            </Button>
+          </div>
+          {notice && (
+            <p className="notice" role="status" aria-live="polite">
+              {notice}
+            </p>
+          )}
+          {selectedFrames.length === 1 && (
+            <Button
+              className="run-button"
+              variant="secondary"
+              disabled={busyCopyIndex !== null}
+              onClick={() => void handleCopyFrame(selectedFrames[0])}
+            >
+              {copiedIndex === selectedFrames[0].index ? 'Copied to clipboard' : 'Copy selected frame'}
+            </Button>
+          )}
+          <Button
+            className="run-button"
+            variant="primary"
+            disabled={!meta || frames.length === 0 || opening}
+            onClick={() => void handleDownloadBatch()}
+          >
+            {meta && frames.length > 0 ? downloadLabel : 'Choose a video first'}
+          </Button>
+        </>
+      )}
+    </Glass>
+  )
+
   return (
     <>
       <div className="app">
@@ -708,7 +783,7 @@ export default function ImagePreviewPage() {
 
         <SiteHeader current="/image-preview" badgeTitle="Videos are decoded locally with WebCodecs in your browser" />
 
-        <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Frame settings">
+        <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Frame settings" footer={runBar}>
         {meta && (
           <Section
             title="Video"
@@ -957,7 +1032,7 @@ export default function ImagePreviewPage() {
               </Surface>
             </div>
           ) : (
-            <div className="video-workspace">
+            <Surface padding="none" className="video-workspace workspace">
               <div className="preview-bar video-toolbar">
                 <span className="preview-title jt-num">
                   {frames.length.toLocaleString()} {frames.length === 1 ? 'frame' : 'frames'}
@@ -1051,82 +1126,9 @@ export default function ImagePreviewPage() {
                   Full export: <strong>{meta.width}×{meta.height}</strong> {formatInfo.label}
                 </span>
               </div>
-            </div>
+            </Surface>
           )}
         </main>
-
-        <Glass level="chrome" className={`run-bar ${!meta ? 'is-empty' : ''}`}>
-          {extracting ? (
-            <>
-              <Progress
-                aria-label="Extracting video frames"
-                value={extractEstimate ? Math.min(frames.length, extractEstimate) : null}
-                max={extractEstimate ?? 1}
-              />
-              <div className="run-stats jt-num" role="status" aria-live="polite">
-                <span>
-                  <strong>{frames.length.toLocaleString()}</strong>
-                  {extractEstimate ? ` / ~${extractEstimate.toLocaleString()}` : ''} frames decoded
-                </span>
-                <span className="jt-muted">
-                  {meta?.engine === 'webcodecs' ? 'Hardware-accelerated WebCodecs worker' : 'Browser video decoder'}
-                </span>
-              </div>
-              <Button className="run-button" onClick={handleStopExtract}>
-                Stop extraction
-              </Button>
-            </>
-          ) : exporting ? (
-            <>
-              <Progress
-                aria-label="Exporting selected frames"
-                value={exportProgress.done}
-                max={Math.max(1, exportProgress.total)}
-              />
-              <div className="run-stats jt-num" role="status" aria-live="polite">
-                <span>
-                  Exporting <strong>{exportProgress.done}</strong> of {exportProgress.total} frames
-                </span>
-                <span className="jt-muted">Rendering full resolution ({meta ? `${meta.width}×${meta.height}` : ''})</span>
-              </div>
-              <Button className="run-button" onClick={() => engine.cancelExport()}>
-                Cancel
-              </Button>
-            </>
-          ) : (
-            <>
-              <div className="run-settings">
-                <span className="run-settings-text">{settingsSummary}</span>
-                <Button size="sm" onClick={() => setSettingsOpen(true)}>
-                  Settings
-                </Button>
-              </div>
-              {notice && (
-                <p className="notice" role="status" aria-live="polite">
-                  {notice}
-                </p>
-              )}
-              {selectedFrames.length === 1 && (
-                <Button
-                  className="run-button"
-                  variant="secondary"
-                  disabled={busyCopyIndex !== null}
-                  onClick={() => void handleCopyFrame(selectedFrames[0])}
-                >
-                  {copiedIndex === selectedFrames[0].index ? 'Copied to clipboard' : 'Copy selected frame'}
-                </Button>
-              )}
-              <Button
-                className="run-button"
-                variant="primary"
-                disabled={!meta || frames.length === 0 || opening}
-                onClick={() => void handleDownloadBatch()}
-              >
-                {meta && frames.length > 0 ? downloadLabel : 'Choose a video first'}
-              </Button>
-            </>
-          )}
-        </Glass>
 
         {dragActive && (
           <div className="drop-overlay" aria-hidden>

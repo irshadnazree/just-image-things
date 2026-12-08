@@ -10,6 +10,7 @@ import {
   Select,
   Slider,
   Spinner,
+  Surface,
   Switch,
 } from '@irshadnazree/just-things-ui'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -242,11 +243,65 @@ export default function GeneratePage() {
   const activeDimension = DIMENSION_PRESETS.find((p) => p.width === width && p.height === height)?.label ?? ''
   const activeTarget = TARGET_PRESETS.find((p) => p.value === targetValue && p.unit === targetUnit)?.label ?? ''
 
+  const runBar = (
+    <Glass level="chrome" className="run-bar">
+      {running ? (
+        <>
+          <Progress
+            aria-label="Generating image"
+            value={progress ? progress.attempt : null}
+            max={progress?.maxAttempts ?? 1}
+          />
+          <div className="run-stats jt-num" role="status" aria-live="polite">
+            {progress && parsedTarget.bytes !== null ? (
+              <>
+                <span>
+                  <strong>Attempt {progress.attempt}</strong> of {progress.maxAttempts} · {formatBytes(progress.size)}
+                </span>
+                <span className="jt-muted">
+                  Target {formatBytes(parsedTarget.bytes)} · tuning {progress.phase}
+                </span>
+              </>
+            ) : (
+              <>
+                <span>
+                  Generating {width}×{height} {formatInfo.label}…
+                </span>
+                <span className="jt-muted">Running locally in a worker</span>
+              </>
+            )}
+          </div>
+          <Button className="run-button" onClick={handleCancel}>
+            Cancel
+          </Button>
+        </>
+      ) : (
+        <>
+          <div className="run-settings">
+            <span className="run-settings-text">{summaryParts}</span>
+            <Button size="sm" onClick={() => setSettingsOpen(true)}>
+              Settings
+            </Button>
+          </div>
+          {cancelled && <p className="notice">Generation cancelled.</p>}
+          <Button
+            className="run-button"
+            variant="primary"
+            disabled={!canGenerate}
+            onClick={() => void executeGenerate()}
+          >
+            Generate {formatInfo.label}
+          </Button>
+        </>
+      )}
+    </Glass>
+  )
+
   return (
     <div className="app">
       <SiteHeader current="/generate" badgeTitle="Images are generated with WebAssembly in your browser" />
 
-      <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Generator settings">
+      <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Generator settings" footer={runBar}>
         <Section title="Dimensions">
           <div className="inline-fields">
             <NumberField
@@ -386,7 +441,7 @@ export default function GeneratePage() {
       </SettingsDock>
 
       <main className="main">
-        <div className="preview generate-preview">
+        <Surface padding="none" className="preview generate-preview workspace">
           <div className="preview-bar">
             <span className="preview-title">
               Generated image
@@ -451,60 +506,8 @@ export default function GeneratePage() {
               </span>
             )}
           </div>
-        </div>
+        </Surface>
       </main>
-
-      <Glass level="chrome" className="run-bar">
-        {running ? (
-          <>
-            <Progress
-              aria-label="Generating image"
-              value={progress ? progress.attempt : null}
-              max={progress?.maxAttempts ?? 1}
-            />
-            <div className="run-stats jt-num" role="status" aria-live="polite">
-              {progress && parsedTarget.bytes !== null ? (
-                <>
-                  <span>
-                    <strong>Attempt {progress.attempt}</strong> of {progress.maxAttempts} · {formatBytes(progress.size)}
-                  </span>
-                  <span className="jt-muted">
-                    Target {formatBytes(parsedTarget.bytes)} · tuning {progress.phase}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span>
-                    Generating {width}×{height} {formatInfo.label}…
-                  </span>
-                  <span className="jt-muted">Running locally in a worker</span>
-                </>
-              )}
-            </div>
-            <Button className="run-button" onClick={handleCancel}>
-              Cancel
-            </Button>
-          </>
-        ) : (
-          <>
-            <div className="run-settings">
-              <span className="run-settings-text">{summaryParts}</span>
-              <Button size="sm" onClick={() => setSettingsOpen(true)}>
-                Settings
-              </Button>
-            </div>
-            {cancelled && <p className="notice">Generation cancelled.</p>}
-            <Button
-              className="run-button"
-              variant="primary"
-              disabled={!canGenerate}
-              onClick={() => void executeGenerate()}
-            >
-              Generate {formatInfo.label}
-            </Button>
-          </>
-        )}
-      </Glass>
     </div>
   )
 }

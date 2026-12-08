@@ -1,4 +1,9 @@
 import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
   Button,
   ChipGroup,
   Dialog,
@@ -13,6 +18,7 @@ import {
   SegmentedControl,
   Select,
   Slider,
+  Surface,
   Switch,
 } from '@irshadnazree/just-things-ui'
 import { useMemo, useRef, useState } from 'react'
@@ -20,6 +26,7 @@ import { useStore } from '../app/store'
 import { autoWorkerCount } from '../app/pool'
 import { supportsFolderOutput } from '../app/sinks'
 import { INTEGER_FORMAT, onInteger } from '../app/number-field'
+import { useIsPhone } from '../app/use-media-query'
 import { FORMAT_BY_ID } from '../lib/formats'
 import type { EncodableFormat, LossyFormat } from '../lib/formats'
 import { NAME_TOKENS, renderName } from '../lib/naming'
@@ -170,6 +177,14 @@ function FormatSection() {
           />
         ))}
 
+      {(f === 'webp' || f === 'avif' || f === 'jxl') && (
+        <Switch
+          label="Lossless"
+          checked={s.lossless[f]}
+          disabled={locked}
+          onCheckedChange={(v) => update((d) => void (d.lossless[f] = v))}
+        />
+      )}
       {isLossy(f) && !lossless && (
         <Slider
           label="Quality"
@@ -178,14 +193,6 @@ function FormatSection() {
           max={100}
           disabled={locked}
           onValueChange={(v) => update((d) => void (d.quality[f] = v))}
-        />
-      )}
-      {(f === 'webp' || f === 'avif' || f === 'jxl') && (
-        <Switch
-          label="Lossless"
-          checked={s.lossless[f]}
-          disabled={locked}
-          onCheckedChange={(v) => update((d) => void (d.lossless[f] = v))}
         />
       )}
       {hasEffort(f) && (
@@ -449,7 +456,7 @@ function MetadataSection() {
   const update = useStore((st) => st.update)
   const locked = useRunLocksControls()
   return (
-    <Section title="Metadata">
+    <Section title="Metadata" level={3}>
       <SegmentedControl
         aria-label="Metadata"
         disabled={locked}
@@ -526,19 +533,41 @@ export function DestinationPicker() {
 
 function OutputSection() {
   const o = useStore((st) => st.settings.output)
-  const workers = useStore((st) => st.settings.workers)
   const update = useStore((st) => st.update)
-  const locked = useRunLocksControls()
-  const set = <K extends keyof Settings['output']>(key: K, v: Settings['output'][K]) =>
-    update((d) => void (d.output[key] = v))
-  const auto = autoWorkerCount()
-  const cores = navigator.hardwareConcurrency || 4
+  const isPhone = useIsPhone()
+  if (!isPhone && o.destination !== 'folder') { return null }
 
   return (
     <Section title="Saving">
       <div className="dest-in-panel">
         <DestinationPicker />
       </div>
+      {o.destination === 'folder' && (
+        <Field label="If a file already exists">
+          <Select<Settings['output']['conflict']>
+            value={o.conflict}
+            items={[
+              { value: 'rename', label: 'Add a number' },
+              { value: 'overwrite', label: 'Overwrite it' },
+              { value: 'skip', label: 'Skip' },
+            ]}
+            onValueChange={(v) => v && update((d) => void (d.output.conflict = v))}
+          />
+        </Field>
+      )}
+    </Section>
+  )
+}
+
+function OutputOptionsSection() {
+  const o = useStore((st) => st.settings.output)
+  const update = useStore((st) => st.update)
+  const locked = useRunLocksControls()
+  const set = <K extends keyof Settings['output']>(key: K, v: Settings['output'][K]) =>
+    update((d) => void (d.output[key] = v))
+
+  return (
+    <Section title="Files" level={3}>
       {o.destination !== 'files' && (
         <Switch
           label="Keep subfolders"
@@ -554,19 +583,18 @@ function OutputSection() {
         disabled={locked}
         onCheckedChange={(v) => set('skipIfLarger', v)}
       />
-      {o.destination === 'folder' && (
-        <Field label="If a file already exists">
-          <Select<Settings['output']['conflict']>
-            value={o.conflict}
-            items={[
-              { value: 'rename', label: 'Add a number' },
-              { value: 'overwrite', label: 'Overwrite it' },
-              { value: 'skip', label: 'Skip' },
-            ]}
-            onValueChange={(v) => v && set('conflict', v)}
-          />
-        </Field>
-      )}
+    </Section>
+  )
+}
+
+function PerformanceSection() {
+  const workers = useStore((st) => st.settings.workers)
+  const update = useStore((st) => st.update)
+  const auto = autoWorkerCount()
+  const cores = navigator.hardwareConcurrency || 4
+
+  return (
+    <Section title="Performance" level={3}>
       <Field label="Parallel workers" description={`This device reports ${cores} cores. Lowers itself if memory runs out.`}>
         <Select
           value={String(workers)}
@@ -578,6 +606,51 @@ function OutputSection() {
         />
       </Field>
     </Section>
+  )
+}
+
+function followWhileOpening(item: HTMLElement | null) {
+  if (!item) { return }
+  let scroller = item.parentElement
+  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) { scroller = scroller.parentElement }
+  const panel = item.querySelector('.jt-accordion__panel')
+  if (!scroller || !panel) { return }
+  const pad = Number.parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0
+  const startedAt = performance.now()
+  const step = () => {
+    if (!item.hasAttribute('data-open')) { return }
+    const box = scroller.getBoundingClientRect()
+    const rect = item.getBoundingClientRect()
+    const by = Math.min(rect.bottom - (box.bottom - pad), rect.top - box.top)
+    if (by > 0) { scroller.scrollTop += by }
+    const elapsed = performance.now() - startedAt
+    if (elapsed < 1000 && (elapsed < 100 || panel.getAnimations().length > 0)) { requestAnimationFrame(step) }
+  }
+  requestAnimationFrame(step)
+}
+
+function AdvancedSection() {
+  const itemRef = useRef<HTMLDivElement>(null)
+  return (
+    <Surface padding="none" className="advanced">
+      <Accordion
+        hiddenUntilFound
+        onValueChange={(value, details) => {
+          if (value.includes('advanced') && details.reason !== 'find-in-page') { followWhileOpening(itemRef.current) }
+        }}
+      >
+        <AccordionItem value="advanced" ref={itemRef}>
+          <AccordionHeader render={({ children, ...props }) => <h2 {...props}>{children}</h2>}>
+            <AccordionTrigger>Advanced</AccordionTrigger>
+          </AccordionHeader>
+          <AccordionPanel className="advanced-body">
+            <MetadataSection />
+            <OutputOptionsSection />
+            <PerformanceSection />
+          </AccordionPanel>
+        </AccordionItem>
+      </Accordion>
+    </Surface>
   )
 }
 
@@ -593,8 +666,8 @@ export function SettingsPanel() {
         <FormatSection />
         <ResizeSection />
         <RenameSection />
-        <MetadataSection />
         <OutputSection />
+        <AdvancedSection />
       </fieldset>
     </>
   )
