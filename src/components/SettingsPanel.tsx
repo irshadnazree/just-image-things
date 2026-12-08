@@ -20,6 +20,7 @@ import {
   Slider,
   Surface,
   Switch,
+  Tooltip,
 } from '@irshadnazree/just-things-ui'
 import { useMemo, useRef, useState } from 'react'
 import { useStore } from '../app/store'
@@ -36,6 +37,7 @@ import { Section } from './controls'
 
 const LOSSY: Array<LossyFormat> = ['jpeg', 'webp', 'avif', 'jxl']
 const FORMAT_ORDER: Array<EncodableFormat | 'original'> = ['webp', 'avif', 'jpeg', 'png', 'jxl', 'gif', 'tiff', 'bmp', 'ico', 'qoi', 'original']
+const TOKEN_SEPARATOR = /[-_.\s]/
 const isLossy = (f: Settings['format']): f is LossyFormat => (LOSSY as Array<string>).includes(f)
 const hasEffort = (f: Settings['format']): f is keyof Settings['effort'] => f in EFFORT_RANGE
 const FORMAT_OPTIONS = FORMAT_ORDER.map((id) =>
@@ -407,10 +409,16 @@ function RenameSection() {
     const t = rename.template
     const start = el?.selectionStart ?? t.length
     const end = el?.selectionEnd ?? t.length
-    update((d) => void (d.rename.template = t.slice(0, start) + token + t.slice(end)))
+    const before = t.slice(0, start)
+    const after = t.slice(end)
+    const lead = before && !TOKEN_SEPARATOR.test(before.at(-1) ?? '') ? '-' : ''
+    const trail = after && !TOKEN_SEPARATOR.test(after[0] ?? '') ? '-' : ''
+    const piece = lead + token + trail
+    const caret = start + lead.length + token.length
+    update((d) => void (d.rename.template = before + piece + after))
     requestAnimationFrame(() => {
       el?.focus()
-      el?.setSelectionRange(start + token.length, start + token.length)
+      el?.setSelectionRange(caret, caret)
     })
   }
 
@@ -425,9 +433,11 @@ function RenameSection() {
       />
       <div className="chip-row">
         {NAME_TOKENS.map((t) => (
-          <Button key={t.token} size="sm" title={t.label} onClick={() => insert(t.token)}>
-            <code>{t.token}</code>
-          </Button>
+          <Tooltip key={t.token} content={t.label}>
+            <Button size="sm" onClick={() => insert(t.token)}>
+              <code>{t.token}</code>
+            </Button>
+          </Tooltip>
         ))}
       </div>
       {/\{n(:\d+)?\}/.test(rename.template) && (
