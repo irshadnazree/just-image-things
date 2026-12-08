@@ -61,7 +61,7 @@ The Cloudflare CLI and Vite plugin are pinned beta releases.
 
 ```sh
 bun install
-bun run dev        # http://localhost:5173
+bun run dev        # http://localhost:5502
 bun run test       # unit tests
 bun run build      # Cloudflare Build Output in .cloudflare/output/v0/
 ```
