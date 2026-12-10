@@ -1,14 +1,23 @@
 import { Button, Glass, SegmentedControl, Spinner } from '@irshadnazree/just-things-ui'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { PreviewRunner } from '../app/preview'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  CONTINUOUS_DEBOUNCE_MS,
+  PreviewRunner,
+  canDecodeNativePreview,
+  previewDiscreteKey,
+  previewSourceKey,
+  previewVisualKey,
+} from '../app/preview'
 import { useStore } from '../app/store'
 import { rasterizeSvg } from '../app/svg'
-import { FORMAT_BY_ID, INPUT_LABELS } from '../lib/formats'
+import { FORMAT_BY_ID, INPUT_LABELS, formatFromName } from '../lib/formats'
+import type { InputFormat } from '../lib/formats'
 import { formatBytes, formatDelta, formatDuration } from '../lib/format-bytes'
 import type { PreviewResult } from '../worker/protocol'
 
 type Meta = Omit<PreviewResult, 'before' | 'after' | 'type'>
 type Zoom = 'fit' | 'actual'
+type BeforeMeta = { id: number; width: number; height: number; inputFormat: InputFormat | null }
 
 const ZOOM_OPTIONS: Array<{ value: Zoom; label: string }> = [
   { value: 'fit', label: 'Fit' },
@@ -24,10 +33,11 @@ function draw(canvas: HTMLCanvasElement | null, bitmap: ImageBitmap) {
   }
 }
 
-export function Preview() {
+export function Preview({ runner: externalRunner }: { runner?: PreviewRunner } = {}) {
   const item = useStore((s) => s.items.find((i) => i.id === s.selectedId) ?? null)
   const settings = useStore((s) => s.settings)
-  const runner = useMemo(() => new PreviewRunner(), [])
+  const runner = useMemo(() => externalRunner ?? new PreviewRunner(), [externalRunner])
+  const ownsRunner = runner !== externalRunner
   const beforeRef = useRef<HTMLCanvasElement>(null)
   const afterRef = useRef<HTMLCanvasElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -36,61 +46,148 @@ export function Preview() {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [shownId, setShownId] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ id: number; message: string } | null>(null)
   const [pos, setPos] = useState(50)
   const [zoom, setZoom] = useState<Zoom>('fit')
   const [collapsed, setCollapsed] = useState(false)
+  const [beforeMeta, setBeforeMeta] = useState<BeforeMeta | null>(null)
+  const beforeReadyIdRef = useRef<number | null>(null)
+  const prevItemIdRef = useRef<number | undefined>(undefined)
+  const prevCollapsedRef = useRef<boolean | undefined>(undefined)
+  const prevDiscreteKeyRef = useRef<string | undefined>(undefined)
 
-  useEffect(() => () => runner.dispose(), [runner])
+  useEffect(() => (ownsRunner ? () => runner.dispose() : undefined), [runner, ownsRunner])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = viewportRef.current
     if (!el) { return }
+    setViewport({ width: el.clientWidth, height: el.clientHeight })
     const ro = new ResizeObserver(() => setViewport({ width: el.clientWidth, height: el.clientHeight }))
     ro.observe(el)
     return () => ro.disconnect()
   }, [collapsed])
 
-  const { output: _output, workers: _workers, rename: _rename, ...visual } = settings
-  const visualKey = JSON.stringify(visual)
+  const toggleCollapsed = () => {
+    if (!collapsed) {
+      beforeReadyIdRef.current = null
+      setBeforeMeta(null)
+      setShownId(null)
+      setLoading(false)
+    }
+    setCollapsed(!collapsed)
+  }
+
+  const visualKey = previewVisualKey(settings)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the visual settings on purpose
   const previewSettings = useMemo(() => settings, [visualKey])
+  const discreteKey = previewDiscreteKey(previewSettings)
 
   const file = item?.file
   const itemId = item?.id
+
   useEffect(() => {
     if (!file || itemId === undefined || collapsed) { return }
+    if (!canDecodeNativePreview(file.name)) { return }
     let stale = false
+    const decodeNative = async () => {
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image', colorSpaceConversion: 'default' })
+        .catch(() => null)
+      if (!bitmap) { return }
+      if (stale || !beforeRef.current) {
+        bitmap.close()
+        return
+      }
+      const { width, height } = bitmap
+      draw(beforeRef.current, bitmap)
+      beforeReadyIdRef.current = itemId
+      setBeforeMeta({ id: itemId, width, height, inputFormat: formatFromName(file.name) })
+    }
+    queueMicrotask(() => {
+      if (!stale) { void decodeNative() }
+    })
+    return () => {
+      stale = true
+    }
+  }, [file, itemId, collapsed])
+
+  useEffect(() => {
+    let stale = false
+    if (!file || itemId === undefined || collapsed) {
+      prevItemIdRef.current = itemId
+      prevCollapsedRef.current = collapsed
+      prevDiscreteKeyRef.current = discreteKey
+      queueMicrotask(() => {
+        if (!stale) { setLoading(false) }
+      })
+      return () => {
+        stale = true
+      }
+    }
+    const immediate =
+      prevItemIdRef.current !== itemId || prevCollapsedRef.current !== collapsed || prevDiscreteKeyRef.current !== discreteKey
     const render = async () => {
       setLoading(true)
+      setError(null)
+      prevItemIdRef.current = itemId
+      prevCollapsedRef.current = collapsed
+      prevDiscreteKeyRef.current = discreteKey
       try {
-        const raster = /\.svg$/i.test(file.name) ? await rasterizeSvg(file, previewSettings) : undefined
-        const result = await runner.request({ type: 'preview', id: itemId, file, name: file.name, settings: previewSettings, raster })
+        const isSvg = /\.svg$/i.test(file.name)
+        const raster = isSvg ? await rasterizeSvg(file, previewSettings) : undefined
+        if (stale) { return }
+        const skipBefore = !isSvg && beforeReadyIdRef.current === itemId
+        const sourceKey = isSvg ? undefined : previewSourceKey(itemId, file)
+        const result = await runner.request({
+          type: 'preview',
+          id: itemId,
+          file,
+          name: file.name,
+          settings: previewSettings,
+          raster,
+          skipBefore,
+          sourceKey,
+        })
         if (!result || stale) {
-          result?.before.close()
+          result?.before?.close()
           result?.after.close()
           return
         }
         const { before, after, type: _type, ...rest } = result
-        draw(beforeRef.current, before)
+        if (before) {
+          if (!isSvg && beforeReadyIdRef.current === itemId) {
+            before.close()
+          } else {
+            draw(beforeRef.current, before)
+            beforeReadyIdRef.current = itemId
+            setBeforeMeta({ id: itemId, width: rest.sourceWidth, height: rest.sourceHeight, inputFormat: rest.inputFormat })
+          }
+        }
         draw(afterRef.current, after)
         setMeta(rest)
         setShownId(itemId)
-        setError(null)
         setLoading(false)
       } catch (error_) {
         if (stale) { return }
-        setError(error_ instanceof Error ? error_.message : String(error_))
+        setError({ id: itemId, message: error_ instanceof Error ? error_.message : String(error_) })
         setShownId(null)
+        setBeforeMeta(null)
+        beforeReadyIdRef.current = null
         setLoading(false)
       }
     }
-    const timer = setTimeout(() => void render(), 250)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    if (immediate) {
+      queueMicrotask(() => {
+        if (!stale) { void render() }
+      })
+    } else {
+      timer = setTimeout(() => void render(), CONTINUOUS_DEBOUNCE_MS)
+    }
     return () => {
       stale = true
       clearTimeout(timer)
     }
-  }, [file, itemId, previewSettings, runner, collapsed])
+  }, [file, itemId, previewSettings, discreteKey, runner, collapsed])
 
   const setFromPointer = (clientX: number) => {
     const rect = stageRef.current?.getBoundingClientRect()
@@ -98,20 +195,29 @@ export function Preview() {
     setPos(Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100)))
   }
 
-  const ready = shownId === itemId && meta && !error
+  const activeError = error !== null && error.id === itemId ? error.message : null
+  const isLoading = loading && !collapsed && item !== null
+  const afterReady = shownId === itemId && beforeMeta?.id === itemId && meta !== null && !activeError
+  const hasBefore = beforeMeta?.id === itemId && !activeError
+  const stageVisible = afterReady || hasBefore
 
   // WARNING: canvases with a bitmaprenderer context ignore object-fit, so the stage is sized to the image here.
+  const dims = afterReady
+    ? { width: meta.width, height: meta.height }
+    : hasBefore && beforeMeta
+      ? { width: beforeMeta.width, height: beforeMeta.height }
+      : null
   let stageSize: React.CSSProperties | undefined
-  if (meta && ready) {
+  if (dims) {
     if (zoom === 'actual') {
-      stageSize = { width: meta.width, height: meta.height }
-    } else {
-      const scale = Math.min(viewport.width / meta.width, viewport.height / meta.height, 1)
-      stageSize = { width: Math.floor(meta.width * scale), height: Math.floor(meta.height * scale) }
+      stageSize = { width: dims.width, height: dims.height }
+    } else if (viewport.width > 0 && viewport.height > 0) {
+      const scale = Math.min(viewport.width / dims.width, viewport.height / dims.height, 1)
+      stageSize = { width: Math.floor(dims.width * scale), height: Math.floor(dims.height * scale) }
     }
   }
   const outLabel = meta ? FORMAT_BY_ID[meta.format].label : ''
-  const updating = ready && loading
+  const updating = afterReady && isLoading
   const target = settings.format === 'original' ? null : FORMAT_BY_ID[settings.format].label
   const updatingLabel = target && target !== outLabel ? `Updating to ${target}…` : 'Updating…'
 
@@ -122,7 +228,7 @@ export function Preview() {
           Preview
           {item && <span className="jt-muted"> · {item.file.name}</span>}
         </span>
-        {loading && <Spinner label="Rendering preview" />}
+        {isLoading && <Spinner label="Rendering preview" />}
         <span className="spacer" />
         {!collapsed && (
           <SegmentedControl
@@ -133,7 +239,7 @@ export function Preview() {
             onValueChange={setZoom}
           />
         )}
-        <Button size="sm" variant="ghost" onClick={() => setCollapsed((c) => !c)} aria-expanded={!collapsed}>
+        <Button size="sm" variant="ghost" onClick={toggleCollapsed} aria-expanded={!collapsed}>
           {collapsed ? 'Show' : 'Hide'}
         </Button>
       </div>
@@ -143,24 +249,25 @@ export function Preview() {
           <div ref={viewportRef} className={`preview-viewport zoom-${zoom} ${updating ? 'is-updating' : ''}`}>
             <div
               ref={stageRef}
-              className={`preview-stage ${ready ? 'checker' : ''}`}
+              className={`preview-stage ${stageVisible ? 'checker' : ''}`}
               style={stageSize}
               onPointerDown={(e) => {
+                if (!afterReady) { return }
                 e.currentTarget.setPointerCapture(e.pointerId)
                 setFromPointer(e.clientX)
               }}
               onPointerMove={(e) => {
-                if (e.currentTarget.hasPointerCapture(e.pointerId)) { setFromPointer(e.clientX) }
+                if (afterReady && e.currentTarget.hasPointerCapture(e.pointerId)) { setFromPointer(e.clientX) }
               }}
             >
-              <canvas ref={afterRef} className="preview-canvas preview-canvas-after" hidden={!ready} />
+              <canvas ref={afterRef} className="preview-canvas preview-canvas-after" hidden={!afterReady} />
               <canvas
                 ref={beforeRef}
                 className="preview-canvas"
-                hidden={!ready}
-                style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}
+                hidden={!stageVisible}
+                style={afterReady ? { clipPath: `inset(0 ${100 - pos}% 0 0)` } : undefined}
               />
-              {ready && (
+              {afterReady && (
                 <div
                   className="compare-handle"
                   style={{ left: `${pos}%` }}
@@ -178,22 +285,22 @@ export function Preview() {
                   <span className="compare-knob" aria-hidden>⟷</span>
                 </div>
               )}
-              {ready && (
+              {stageVisible && (
                 <>
                   <Glass level="overlay" render={<span />} className="corner corner-left">
                     Original
                   </Glass>
                   <Glass level="overlay" render={<span />} className="corner corner-right">
-                    {updating ? updatingLabel : outLabel}
+                    {afterReady ? (updating ? updatingLabel : outLabel) : target ? `Rendering ${target}…` : 'Rendering…'}
                   </Glass>
                 </>
               )}
-              {error && <div className="preview-message error-text">Can’t preview: {error}</div>}
+              {activeError && <div className="preview-message error-text">Can’t preview: {activeError}</div>}
               {!item && <div className="preview-message jt-muted">Select an image to preview</div>}
             </div>
           </div>
           <div className={`preview-stats jt-num ${updating ? 'is-updating' : ''}`}>
-            {ready && item ? (
+            {afterReady && item ? (
               <>
                 <span>
                   <span className="jt-muted">Original </span>
@@ -215,6 +322,19 @@ export function Preview() {
                     <span className="jt-muted">{formatDuration(meta.ms)}</span>
                   </>
                 )}
+              </>
+            ) : hasBefore && beforeMeta && item ? (
+              <>
+                <span>
+                  <span className="jt-muted">Original </span>
+                  {beforeMeta.inputFormat ? `${INPUT_LABELS[beforeMeta.inputFormat]} · ` : ''}
+                  {beforeMeta.width}×{beforeMeta.height} · {formatBytes(item.file.size)}
+                </span>
+                <span className="arrow" aria-hidden>→</span>
+                <span>
+                  <span className="jt-muted">Output </span>
+                  {target ?? 'new settings'} · rendering…
+                </span>
               </>
             ) : (
               <span className="jt-muted">{item ? 'Rendering…' : ''}</span>

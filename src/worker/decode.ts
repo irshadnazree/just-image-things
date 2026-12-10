@@ -44,12 +44,19 @@ export function bitmapToImageData(bitmap: ImageBitmap): ImageData {
   return imageData
 }
 
+const NATIVE_DECODE_OPTIONS: ImageBitmapOptions = {
+  imageOrientation: 'from-image',
+  premultiplyAlpha: 'none',
+  colorSpaceConversion: 'default',
+}
+
+const NATIVE_BITMAP_OPTIONS: ImageBitmapOptions = {
+  imageOrientation: 'from-image',
+  colorSpaceConversion: 'default',
+}
+
 async function decodeNative(blob: Blob): Promise<ImageData> {
-  const bitmap = await createImageBitmap(blob, {
-    imageOrientation: 'from-image',
-    premultiplyAlpha: 'none',
-    colorSpaceConversion: 'default',
-  })
+  const bitmap = await createImageBitmap(blob, NATIVE_DECODE_OPTIONS)
   try {
     return bitmapToImageData(bitmap)
   } finally {
@@ -138,32 +145,91 @@ async function decodeWasm(format: InputFormat, buffer: ArrayBuffer): Promise<Ima
   }
 }
 
-const WASM_FIRST = new Set<InputFormat>(['heic', 'tiff', 'qoi', 'jxl'])
+const WASM_FIRST = new Set<InputFormat>(['heic', 'tiff', 'qoi'])
 
-export async function decodeImage(
+type BufferSource = ArrayBuffer | (() => Promise<ArrayBuffer>)
+
+function toLoader(bufferOrLoader: BufferSource): () => Promise<ArrayBuffer> {
+  return typeof bufferOrLoader === 'function' ? bufferOrLoader : () => Promise.resolve(bufferOrLoader)
+}
+
+async function decodeWithFallback<T>(
   format: InputFormat,
   blob: Blob,
-  bufferOrLoader: ArrayBuffer | (() => Promise<ArrayBuffer>),
-): Promise<ImageData> {
-  const loadBuffer = typeof bufferOrLoader === 'function' ? bufferOrLoader : () => Promise.resolve(bufferOrLoader)
+  bufferOrLoader: BufferSource,
+  native: (blob: Blob) => Promise<T>,
+  wasm: (buffer: ArrayBuffer) => Promise<T>,
+): Promise<T> {
+  const loadBuffer = toLoader(bufferOrLoader)
   if (WASM_FIRST.has(format)) {
     try {
-      return await decodeWasm(format, await loadBuffer())
+      return await wasm(await loadBuffer())
     } catch (wasmError) {
       try {
-        return await decodeNative(blob)
+        return await native(blob)
       } catch {
         throw wasmError
       }
     }
   }
   try {
-    return await decodeNative(blob)
+    return await native(blob)
   } catch (nativeError) {
     try {
-      return await decodeWasm(format, await loadBuffer())
+      return await wasm(await loadBuffer())
     } catch {
       throw nativeError
     }
+  }
+}
+
+export async function decodeImage(format: InputFormat, blob: Blob, bufferOrLoader: BufferSource): Promise<ImageData> {
+  return decodeWithFallback(format, blob, bufferOrLoader, decodeNative, (buffer) => decodeWasm(format, buffer))
+}
+
+/**
+ * Decodes straight to a displayable `ImageBitmap`, skipping the OffscreenCanvas readback that
+ * `decodeImage` needs when only a bitmap is wanted.
+ */
+export async function decodeToBitmap(format: InputFormat, blob: Blob, bufferOrLoader: BufferSource): Promise<ImageBitmap> {
+  return decodeWithFallback(
+    format,
+    blob,
+    bufferOrLoader,
+    (source) => createImageBitmap(source, NATIVE_BITMAP_OPTIONS),
+    async (buffer) => createImageBitmap(await decodeWasm(format, buffer)),
+  )
+}
+
+/**
+ * Decodes to `ImageData` and, when `keepOpaqueBitmap` is set (only for known-opaque inputs such as
+ * JPEG, where un-premultiplied and premultiplied pixels match), also returns the native bitmap so
+ * callers can display it without a second `createImageBitmap`. The caller owns the returned bitmap.
+ */
+export async function decodeImageWithBitmap(
+  format: InputFormat,
+  blob: Blob,
+  bufferOrLoader: BufferSource,
+  keepOpaqueBitmap: boolean,
+): Promise<{ imageData: ImageData; bitmap: ImageBitmap | null }> {
+  if (!keepOpaqueBitmap || WASM_FIRST.has(format)) {
+    return { imageData: await decodeImage(format, blob, bufferOrLoader), bitmap: null }
+  }
+  let nativeError: unknown
+  try {
+    const bitmap = await createImageBitmap(blob, NATIVE_DECODE_OPTIONS)
+    try {
+      return { imageData: bitmapToImageData(bitmap), bitmap }
+    } catch (error) {
+      bitmap.close()
+      throw error
+    }
+  } catch (error) {
+    nativeError = error
+  }
+  try {
+    return { imageData: await decodeWasm(format, await toLoader(bufferOrLoader)()), bitmap: null }
+  } catch {
+    throw nativeError
   }
 }

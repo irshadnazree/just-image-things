@@ -16,6 +16,10 @@ export interface ProcessRequest {
 
 export interface PreviewRequest extends Omit<ProcessRequest, 'type'> {
   type: 'preview'
+  /** Skip creating and transferring the `before` bitmap when the UI already painted it. */
+  skipBefore?: boolean
+  /** Stable identity key for the source file (used for preview worker source/output caching). */
+  sourceKey?: string
 }
 
 export interface GenerateRequest {
@@ -30,7 +34,18 @@ export interface GenerateRequest {
   targetBytes: number | null
 }
 
-export type WorkerRequest = ProcessRequest | PreviewRequest | GenerateRequest
+export interface WarmupRequest {
+  type: 'warmup'
+  format: EncodableFormat | 'original'
+  effortPng: number
+  mtThreads?: number
+}
+
+export interface ClearCacheRequest {
+  type: 'clear-cache'
+}
+
+export type WorkerRequest = ProcessRequest | PreviewRequest | GenerateRequest | WarmupRequest | ClearCacheRequest
 
 export interface ProcessResult {
   type: 'done'
@@ -50,7 +65,7 @@ export interface ProcessResult {
 export interface PreviewResult extends Omit<ProcessResult, 'type' | 'bytes'> {
   type: 'preview'
   size: number
-  before: ImageBitmap
+  before: ImageBitmap | null
   after: ImageBitmap
 }
 

@@ -4,7 +4,7 @@ import { generatePixels, searchTargetSize } from '../lib/generate'
 import type { GeneratedPixels } from '../lib/generate'
 import { DEFAULT_SETTINGS, mergeSettings } from '../lib/settings'
 import type { Settings } from '../lib/settings'
-import { decodeImage } from './decode'
+import { decodeToBitmap } from './decode'
 import { encodeImage } from './encode'
 import type { GenerateDoneResult, GenerateProgressResult, GenerateRequest } from './protocol'
 
@@ -29,13 +29,16 @@ function toImageData(pixels: GeneratedPixels): ImageData {
   return new ImageData(pixels.data, pixels.width, pixels.height)
 }
 
-async function createPreviewBitmap(format: EncodableFormat, bytes: Uint8Array, fallbackPixels: GeneratedPixels): Promise<ImageBitmap> {
+async function createPreviewBitmap(
+  format: EncodableFormat,
+  bytes: Uint8Array,
+  fallbackPixels: GeneratedPixels,
+  isLossless: boolean,
+): Promise<ImageBitmap> {
+  if (isLossless) { return createImageBitmap(toImageData(fallbackPixels)) }
   try {
-    const copy = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-      ? (bytes.buffer as ArrayBuffer)
-      : bytes.slice().buffer
-    const decoded = await decodeImage(format, new Blob([bytes as Uint8Array<ArrayBuffer>], { type: FORMAT_BY_ID[format].mime }), copy)
-    return await createImageBitmap(decoded)
+    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: FORMAT_BY_ID[format].mime })
+    return await decodeToBitmap(format, blob, () => Promise.resolve(toTransferableBuffer(bytes)))
   } catch {
     return createImageBitmap(toImageData(fallbackPixels))
   }
@@ -48,20 +51,30 @@ function toTransferableBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.slice().buffer
 }
 
+function postWithPreview(message: GenerateDoneResult, outBuffer: ArrayBuffer, preview: ImageBitmap) {
+  try {
+    postMessage(message, { transfer: [outBuffer, preview] })
+  } catch (error) {
+    preview.close()
+    throw error
+  }
+}
+
 export async function runGenerate(req: GenerateRequest): Promise<void> {
   const started = performance.now()
   const formatInfo = FORMAT_BY_ID[req.format]
   const lossless = formatInfo.losslessToggle && req.lossless
   const lossy = isLossyFormat(req.format) && !lossless
   const defaultQuality = isLossyFormat(req.format) ? DEFAULT_SETTINGS.quality[req.format] : 100
+  const isLosslessPreview = !lossy && req.format !== 'ico' && req.format !== 'gif'
 
   const mtThreads = Math.max(2, Math.min(8, navigator.hardwareConcurrency || 4))
   if (req.targetBytes === null) {
     const pixels = generatePixels(req.width, req.height, req.complexity, req.seed)
     const settings = buildSettings(req.format, lossless, lossy ? defaultQuality : undefined)
     const encoded = await encodeImage(req.format, toImageData(pixels), settings, { alpha: false, mtThreads })
-    const preview = await createPreviewBitmap(req.format, encoded, pixels)
     const outBuffer = toTransferableBuffer(encoded)
+    const preview = await createPreviewBitmap(req.format, encoded, pixels, isLosslessPreview)
     const outWidth = req.format === 'ico' ? Math.max(...settings.ico.sizes) : req.width
     const outHeight = req.format === 'ico' ? Math.max(...settings.ico.sizes) : req.height
     const message: GenerateDoneResult = {
@@ -82,7 +95,7 @@ export async function runGenerate(req: GenerateRequest): Promise<void> {
       targetBytes: null,
       ms: performance.now() - started,
     }
-    postMessage(message, { transfer: [outBuffer, preview] })
+    postWithPreview(message, outBuffer, preview)
     return
   }
 
@@ -129,8 +142,8 @@ export async function runGenerate(req: GenerateRequest): Promise<void> {
     throw new Error('Failed to generate image output')
   }
 
-  const preview = await createPreviewBitmap(req.format, bestBytes, bestPixels)
   const outBuffer = toTransferableBuffer(bestBytes)
+  const preview = await createPreviewBitmap(req.format, bestBytes, bestPixels, isLosslessPreview)
   const outWidth = req.format === 'ico' ? Math.max(...DEFAULT_SETTINGS.ico.sizes) : req.width
   const outHeight = req.format === 'ico' ? Math.max(...DEFAULT_SETTINGS.ico.sizes) : req.height
 
@@ -152,5 +165,5 @@ export async function runGenerate(req: GenerateRequest): Promise<void> {
     targetBytes: req.targetBytes,
     ms: performance.now() - started,
   }
-  postMessage(done, { transfer: [outBuffer, preview] })
+  postWithPreview(done, outBuffer, preview)
 }
