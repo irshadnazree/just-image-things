@@ -150,6 +150,45 @@ describe('PreviewRunner', () => {
     await expect(latest).resolves.toMatchObject({ id: 3 })
   })
 
+  it('still runs the queued request when a superseded in-flight request errors', async () => {
+    const { workers, create } = workerFactory()
+    const runner = new PreviewRunner(create)
+
+    const failing = runner.request(previewRequest(1))
+    const latest = runner.request(previewRequest(2))
+    workers[0].emit({ type: 'error', id: 1, message: 'Encode failed', oom: false })
+    await expect(failing).rejects.toThrow('Encode failed')
+    expect(workers[0].terminated).toBe(false)
+    expect(workers[0].sent.map((m) => m.type === 'preview' && m.id)).toEqual([1, 2])
+
+    const fresh = previewResult(2, false)
+    workers[0].emit(fresh.result)
+    await expect(latest).resolves.toBe(fresh.result)
+    expect(fresh.after.closed).toBe(false)
+  })
+
+  it('settles every request in a rapid format switch and only delivers the last one', async () => {
+    const { workers, create } = workerFactory()
+    const runner = new PreviewRunner(create)
+    const formats = ['webp', 'avif', 'png', 'jpeg'] as const
+    const pending = formats.map((format, i) =>
+      runner.request({ ...previewRequest(i + 1), settings: settings((s) => { s.format = format }) }),
+    )
+
+    await expect(pending[1]).resolves.toBeNull()
+    await expect(pending[2]).resolves.toBeNull()
+    const stale = previewResult(1, true)
+    workers[0].emit(stale.result)
+    await expect(pending[0]).resolves.toBeNull()
+    expect(stale.after.closed).toBe(true)
+
+    const sent = workers[0].sent.flatMap((m) => (m.type === 'preview' ? [m.settings.format] : []))
+    expect(sent).toEqual(['webp', 'jpeg'])
+    const fresh = previewResult(4, false)
+    workers[0].emit(fresh.result)
+    await expect(pending[3]).resolves.toBe(fresh.result)
+  })
+
   it('warmup spawns the worker and posts a warmup message when idle', () => {
     const { workers, create } = workerFactory()
     const runner = new PreviewRunner(create)

@@ -536,6 +536,60 @@ fieldset:disabled {
   font-weight: var(--jt-weight-normal);
 }
 
+/* Holds the viewport and, when 1:1 overflows, the loader overlay so it never shifts layout. */
+.preview-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.preview-loader-track {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 260ms var(--jt-ease);
+}
+.preview-loader-track.is-leaving {
+  opacity: 0;
+}
+.zoom-fit .preview-loader-track > .preview-loader {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.zoom-actual .preview-loader-track > .preview-loader {
+  position: sticky;
+  top: 0;
+  left: 0;
+  inline-size: min(100%, var(--preview-vp-w, 100%));
+  block-size: min(100%, var(--preview-vp-h, 100%));
+  pointer-events: none;
+}
+.preview-spinner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 260ms var(--jt-ease),
+    transform 260ms var(--jt-ease);
+}
+@starting-style {
+  .preview-spinner {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+.preview-spinner.is-leaving {
+  opacity: 0;
+  transform: scale(0.92);
+}
+
 .preview-viewport {
   flex: 1;
   min-height: 0;
@@ -555,6 +609,42 @@ fieldset:disabled {
   cursor: ew-resize;
   touch-action: none;
   user-select: none;
+}
+@keyframes preview-stage-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes preview-stage-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.preview-stage.is-pending {
+  opacity: 0;
+  pointer-events: none;
+}
+.preview-stage.is-revealed {
+  animation: preview-stage-in 380ms var(--jt-ease) both;
+}
+.zoom-actual .preview-stage.is-revealed {
+  animation-name: preview-stage-fade;
+}
+@media (prefers-reduced-motion: reduce) {
+  .preview-spinner {
+    transition: opacity 260ms var(--jt-ease);
+  }
+  .preview-stage.is-revealed {
+    animation-name: preview-stage-fade;
+  }
 }
 .zoom-actual {
   place-items: start;
@@ -587,6 +677,12 @@ fieldset:disabled {
   margin-left: -1px;
   background: var(--jt-accent);
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25);
+  transition: opacity 260ms var(--jt-ease);
+}
+@starting-style {
+  .compare-handle {
+    opacity: 0;
+  }
 }
 .compare-knob {
   position: absolute;
@@ -645,6 +741,11 @@ fieldset:disabled {
 .preview-viewport.is-updating .preview-canvas-after {
   filter: saturate(0.35) brightness(0.7);
   transition: filter var(--jt-duration) var(--jt-ease);
+}
+/* The knob sits right behind the centred loader, so it steps aside (still focusable) until the new output lands. */
+.preview-viewport.is-updating .compare-handle {
+  opacity: 0;
+  pointer-events: none;
 }
 .preview-stats.is-updating {
   color: var(--jt-ink-muted);
@@ -833,6 +934,9 @@ fieldset:disabled {
   .preview {
     flex: none;
     min-height: 0;
+  }
+  .preview-body {
+    flex: none;
   }
   .preview-viewport {
     flex: none;
