@@ -151,6 +151,94 @@ async function getJxlSt() {
   return jxlStPromise
 }
 
+type JsquashEncode = (data: ImageData, options?: Record<string, unknown>) => Promise<ArrayBuffer>
+
+let webpEncoderPromise: Promise<JsquashEncode> | null = null
+let jpegEncoderPromise: Promise<JsquashEncode> | null = null
+let jpegNeedsReinit = false
+let avifMtEncoderPromise: Promise<JsquashEncode> | null = null
+let jxlMtEncoderPromise: Promise<JsquashEncode> | null = null
+let pngStEncoderPromise: Promise<(data: ImageData) => Promise<ArrayBuffer>> | null = null
+
+// WARNING: jsquash init() awaits feature detection before caching its module, so calling it twice concurrently spawns duplicate WASM instances and pthread pools; always go through these single-flight getters.
+async function getWebpEncoder(): Promise<JsquashEncode> {
+  if (!webpEncoderPromise) {
+    webpEncoderPromise = resetOnReject(
+      import('@jsquash/webp/encode').then(async (mod) => {
+        await mod.init()
+        return mod.default
+      }),
+      () => {
+        webpEncoderPromise = null
+      },
+    )
+  }
+  return webpEncoderPromise
+}
+
+async function getJpegEncoder(): Promise<JsquashEncode> {
+  if (!jpegEncoderPromise) {
+    jpegEncoderPromise = resetOnReject(
+      import('@jsquash/jpeg/encode').then(async (mod) => {
+        if (jpegNeedsReinit) {
+          await mod.init()
+          jpegNeedsReinit = false
+        }
+        return mod.default
+      }),
+      () => {
+        jpegEncoderPromise = null
+      },
+    )
+  }
+  return jpegEncoderPromise
+}
+
+async function getAvifMtEncoder(): Promise<JsquashEncode> {
+  if (!avifMtEncoderPromise) {
+    avifMtEncoderPromise = resetOnReject(
+      import('@jsquash/avif/encode').then(async (mod) => {
+        await mod.init()
+        return mod.default
+      }),
+      () => {
+        avifMtEncoderPromise = null
+      },
+    )
+  }
+  return avifMtEncoderPromise
+}
+
+async function getJxlMtEncoder(): Promise<JsquashEncode> {
+  if (!jxlMtEncoderPromise) {
+    jxlMtEncoderPromise = resetOnReject(
+      import('@jsquash/jxl/encode').then(async (mod) => {
+        await mod.init()
+        return mod.default
+      }),
+      () => {
+        jxlMtEncoderPromise = null
+      },
+    )
+  }
+  return jxlMtEncoderPromise
+}
+
+async function getPngStEncoder(): Promise<(data: ImageData) => Promise<ArrayBuffer>> {
+  if (!pngStEncoderPromise) {
+    pngStEncoderPromise = resetOnReject(
+      import('@jsquash/png/encode').then(async (mod) => {
+        await mod.init()
+        return (data: ImageData) => mod.default(data)
+      }),
+      () => {
+        pngStEncoderPromise = null
+      },
+    )
+  }
+  return pngStEncoderPromise
+}
+
 const canUseMt = (mtThreads?: number) =>
   (mtThreads ?? 1) > 1 && Boolean(globalThis.crossOriginIsolated) && typeof SharedArrayBuffer !== 'undefined'
 
@@ -184,7 +272,7 @@ async function encodePng(img: ImageData, settings: Settings, opts: EncodeOptions
     const optimiseRaw = await getOxipngSt()
     return new Uint8Array(optimiseRaw(source.data, source.width, source.height, settings.effort.png, false, alpha))
   }
-  const encode = (await import('@jsquash/png/encode')).default
+  const encode = await getPngStEncoder()
   return new Uint8Array(await encode(source))
 }
 
@@ -206,7 +294,7 @@ async function encodeGif(img: ImageData, settings: Settings, opts: EncodeOptions
 }
 
 async function encodeIcon(img: ImageData, settings: Settings, opts: EncodeOptions): Promise<Uint8Array> {
-  const encode = (await import('@jsquash/png/encode')).default
+  const encode = await getPngStEncoder()
   const sizes = settings.ico.sizes.length ? [...settings.ico.sizes].sort((a, b) => b - a) : [32]
   const alpha = opts.alpha ?? hasAlpha(img)
   const pyramid: Array<ImageData> = [img]
@@ -244,8 +332,8 @@ async function encodeIcon(img: ImageData, settings: Settings, opts: EncodeOption
 
 async function encodeAvif(img: ImageData, settings: Settings, opts: EncodeOptions): Promise<Uint8Array> {
   if (canUseMt(opts.mtThreads)) {
-    const encode = (await import('@jsquash/avif/encode')).default
-    const tileColsLog2 = img.width >= 2560 ? 2 : img.width >= 1280 ? 1 : 0
+    const encode = await getAvifMtEncoder()
+    const tileColsLog2 = img.width >= 2560 || (img.width >= 1920 && (opts.mtThreads ?? 0) >= 4) ? 2 : img.width >= 1280 ? 1 : 0
     const tileRowsLog2 = img.height >= 1440 ? 1 : 0
     return new Uint8Array(
       await encode(img, {
@@ -276,7 +364,7 @@ async function encodeAvif(img: ImageData, settings: Settings, opts: EncodeOption
 
 async function encodeJxl(img: ImageData, settings: Settings, opts: EncodeOptions): Promise<Uint8Array> {
   if (canUseMt(opts.mtThreads)) {
-    const encode = (await import('@jsquash/jxl/encode')).default
+    const encode = await getJxlMtEncoder()
     return new Uint8Array(
       await encode(img, {
         quality: settings.lossless.jxl ? 100 : settings.quality.jxl,
@@ -309,7 +397,7 @@ export async function encodeImage(
 ): Promise<Uint8Array> {
   switch (format) {
     case 'jpeg': {
-      const encode = (await import('@jsquash/jpeg/encode')).default
+      const encode = await getJpegEncoder()
       const buf = await encode(flatten(img, settings.jpeg.background, opts.alpha), {
         quality: settings.quality.jpeg,
         progressive: settings.jpeg.progressive,
@@ -320,7 +408,7 @@ export async function encodeImage(
     case 'png':
       return encodePng(img, settings, opts)
     case 'webp': {
-      const encode = (await import('@jsquash/webp/encode')).default
+      const encode = await getWebpEncoder()
       const lossless = settings.lossless.webp
       return new Uint8Array(
         await encode(img, {
@@ -349,5 +437,58 @@ export async function encodeImage(
       const alpha = opts.alpha ?? hasAlpha(img)
       return encodeQoi(img, alpha ? 4 : 3)
     }
+  }
+}
+
+/** Loads and instantiates the encoder a later `encodeImage` call will need, so its first run skips WASM startup. */
+export async function warmupEncoder(format: EncodableFormat | 'original', effortPng: number, mtThreads?: number): Promise<void> {
+  switch (format) {
+    case 'original':
+    case 'bmp':
+    case 'qoi':
+      return
+    case 'webp':
+      await getWebpEncoder()
+      return
+    case 'jpeg': {
+      const encode = await getJpegEncoder()
+      try {
+        await encode(new ImageData(1, 1))
+      } catch (error) {
+        jpegNeedsReinit = true
+        jpegEncoderPromise = null
+        throw error
+      }
+      return
+    }
+    case 'avif':
+      await (canUseMt(mtThreads) ? getAvifMtEncoder() : getAvifSt())
+      return
+    case 'jxl':
+      await (canUseMt(mtThreads) ? getJxlMtEncoder() : getJxlSt())
+      return
+    case 'png':
+      if (effortPng === 0) {
+        await getPngStEncoder()
+        return
+      }
+      if (!oxipngMtDisabled && canUseMt(mtThreads)) {
+        try {
+          await getOxipngMt(mtThreads ?? 2)
+          return
+        } catch {
+          oxipngMtDisabled = true
+        }
+      }
+      await getOxipngSt()
+      return
+    case 'ico':
+      await getPngStEncoder()
+      return
+    case 'gif':
+      await import('gifenc')
+      return
+    case 'tiff':
+      await import('utif2')
   }
 }

@@ -1,6 +1,8 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import UTIF from 'utif2'
-import type { ErrorResult, ProcessResult, WorkerRequest, WorkerResponse } from '../../worker/protocol'
+import type { ErrorResult, PreviewRequest, PreviewResult, ProcessResult, WorkerRequest, WorkerResponse } from '../../worker/protocol'
 import { encodeBmp, hasAlpha } from '../codecs/bmp'
 import { encodeIco, padToSquare } from '../codecs/ico'
 import { decodeQoi, encodeQoi } from '../codecs/qoi'
@@ -56,6 +58,14 @@ async function dispatchWorker(req: WorkerRequest): Promise<WorkerResponse> {
   await workerOnMessage({ data: req } as MessageEvent<WorkerRequest>)
   const reply = posted.at(-1)
   if (!reply) { throw new Error('Worker did not post a response') }
+  return reply
+}
+
+async function dispatchPreview(req: Omit<PreviewRequest, 'type'>): Promise<PreviewResult> {
+  const reply = await dispatchWorker({ ...req, type: 'preview' })
+  if (reply.type !== 'preview') {
+    throw new Error(`Expected preview response, got ${reply.type}${reply.type === 'error' ? `: ${reply.message}` : ''}`)
+  }
   return reply
 }
 
@@ -365,5 +375,240 @@ describe('EXIF handling', () => {
     expect(Array.from(stripped.slice(-6))).toEqual(Array.from(jpeg.slice(-6)))
     const back = insertExifSegment(stripped, extractExifSegment(jpeg)!)
     expect(readOrientation(extractExifSegment(back))).toBe(6)
+  })
+})
+
+const FAKE_JPEG_SIZE = 6
+
+class FakeBitmap {
+  closed = false
+  readonly width: number
+  readonly height: number
+  readonly source: unknown
+  constructor(width: number, height: number, source: unknown) {
+    this.width = width
+    this.height = height
+    this.source = source
+  }
+
+  close() {
+    this.closed = true
+  }
+}
+
+const isBlob = (value: unknown): value is Blob =>
+  typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Blob]'
+
+const qoiFile = (w = 16, h = 12) =>
+  new Blob([encodeQoi(rgba(w, h, (x, y) => [(x * 9) & 255, (y * 13) & 255, 77, 255]), 3).slice()], { type: 'image/qoi' })
+const beforeOf = (result: PreviewResult) => result.before as unknown as FakeBitmap | null
+const afterOf = (result: PreviewResult) => result.after as unknown as FakeBitmap
+const exifSettings = (stripGps: boolean) => ({
+  ...DEFAULT_SETTINGS,
+  format: 'jpeg' as const,
+  metadata: { keepExif: true, stripGps },
+})
+
+describe('preview worker caching', () => {
+  const g = globalThis as Record<string, unknown>
+  const saved = { createImageBitmap: g.createImageBitmap, OffscreenCanvas: g.OffscreenCanvas }
+  const blobDecodes: Array<Blob> = []
+
+  beforeAll(async () => {
+    if (!g.ImageData) { g.ImageData = NodeImageData }
+    g.self = globalThis
+    g.postMessage = (msg: WorkerResponse) => { posted.push(msg) }
+    const jpegWasm = fileURLToPath(import.meta.resolve('@jsquash/jpeg/codec/enc/mozjpeg_enc.wasm'))
+    await (await import('@jsquash/jpeg/encode')).init(await WebAssembly.compile(await readFile(jpegWasm)))
+    g.createImageBitmap = async (source: unknown): Promise<FakeBitmap> => {
+      if (!isBlob(source)) {
+        const { width, height } = source as { width: number; height: number }
+        return new FakeBitmap(width, height, source)
+      }
+      blobDecodes.push(source)
+      if (source.type !== 'image/jpeg') { throw new Error('Native decode unavailable in tests') }
+      return new FakeBitmap(FAKE_JPEG_SIZE, FAKE_JPEG_SIZE, source)
+    }
+    g.OffscreenCanvas = class {
+      width: number
+      height: number
+      constructor(width: number, height: number) {
+        this.width = width
+        this.height = height
+      }
+
+      getContext() {
+        return {
+          drawImage() {},
+          clearRect() {},
+          getImageData: (_x: number, _y: number, w: number, h: number) =>
+            new NodeImageData(new Uint8ClampedArray(new ArrayBuffer(w * h * 4)).fill(255), w, h),
+        }
+      }
+    }
+    await import('../../worker/processor.worker')
+    workerOnMessage = (g.self as { onmessage: (e: MessageEvent<WorkerRequest>) => Promise<void> }).onmessage
+  })
+
+  afterAll(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) {
+        delete g[key]
+      } else {
+        g[key] = value
+      }
+    }
+  })
+
+  it('omits the before bitmap when skipBefore is set', async () => {
+    await workerOnMessage?.({ data: { type: 'clear-cache' } } as MessageEvent<WorkerRequest>)
+    const res = await dispatchPreview({
+      id: 10,
+      file: qoiFile(),
+      name: 'a.qoi',
+      settings: { ...DEFAULT_SETTINGS, format: 'bmp', resize: { ...DEFAULT_SETTINGS.resize, mode: 'maxWidth', width: 8 } },
+      skipBefore: true,
+    })
+    expect(res.before).toBeNull()
+    expect(afterOf(res).width).toBe(8)
+    expect(afterOf(res).height).toBe(6)
+    expect(res).toMatchObject({ id: 10, format: 'bmp', inputFormat: 'qoi', width: 8, height: 6, sourceWidth: 16, sourceHeight: 12, keptOriginal: false })
+    expect(res.size).toBeGreaterThan(0)
+  })
+
+  it('builds lossless previews from the encoder input without re-decoding the output', async () => {
+    for (const format of ['qoi', 'bmp', 'tiff'] as const) {
+      blobDecodes.length = 0
+      const res = await dispatchPreview({ id: 11, file: qoiFile(), name: 'a.qoi', settings: { ...DEFAULT_SETTINGS, format } })
+      expect(res.format).toBe(format)
+      expect(beforeOf(res)?.source).toBeDefined()
+      expect(afterOf(res).source, format).toBe(beforeOf(res)?.source)
+      expect(blobDecodes, format).toHaveLength(0)
+    }
+  })
+
+  it('reuses the cached source, resize, and encoded output for the same sourceKey', async () => {
+    const resize = { ...DEFAULT_SETTINGS.resize, mode: 'maxWidth' as const, width: 8 }
+    const tiffSettings = { ...DEFAULT_SETTINGS, format: 'tiff' as const, resize }
+    const first = await dispatchPreview({ id: 12, file: qoiFile(), name: 'a.qoi', settings: tiffSettings, sourceKey: 'src-1' })
+    expect(first.width).toBe(8)
+
+    const garbage = new Blob([new Uint8Array([1, 2, 3, 4])])
+    const second = await dispatchPreview({
+      id: 13,
+      file: garbage,
+      name: 'a.qoi',
+      settings: { ...tiffSettings, format: 'bmp' },
+      sourceKey: 'src-1',
+    })
+    expect(second).toMatchObject({ format: 'bmp', inputFormat: 'qoi', width: 8, height: 6, sourceWidth: 16, sourceHeight: 12 })
+    expect(afterOf(second).source).toBe(afterOf(first).source)
+
+    blobDecodes.length = 0
+    const encodeSpy = vi.spyOn(UTIF, 'encodeImage')
+    const third = await dispatchPreview({ id: 14, file: garbage, name: 'a.qoi', settings: tiffSettings, sourceKey: 'src-1', skipBefore: true })
+    expect(encodeSpy).not.toHaveBeenCalled()
+    encodeSpy.mockRestore()
+    expect(third).toMatchObject({ id: 14, format: 'tiff', width: 8, height: 6, size: first.size, before: null })
+    expect(afterOf(third).source).toBe(afterOf(first).source)
+    expect(blobDecodes).toHaveLength(0)
+
+    const fourth = await dispatchPreview({ id: 15, file: garbage, name: 'a.qoi', settings: tiffSettings, sourceKey: 'src-1' })
+    expect(fourth.size).toBe(first.size)
+    expect(beforeOf(fourth)?.width).toBe(16)
+
+    await workerOnMessage?.({ data: { type: 'clear-cache' } } as MessageEvent<WorkerRequest>)
+    const cleared = await dispatchWorker({ type: 'preview', id: 16, file: garbage, name: 'a.qoi', settings: tiffSettings, sourceKey: 'src-1' })
+    expect(cleared.type).toBe('error')
+  })
+
+  it('keeps the cached EXIF segment pristine across previews', async () => {
+    const jpeg = makeJpegWithExif()
+    const outputExif = async () => {
+      const blob = blobDecodes.at(-1)
+      if (!blob) { throw new Error('No encoded output was decoded') }
+      return extractExifSegment(new Uint8Array(await blob.arrayBuffer()))
+    }
+
+    blobDecodes.length = 0
+    const stripped = await dispatchPreview({ id: 20, file: new Blob([jpeg], { type: 'image/jpeg' }), name: 'p.jpg', settings: exifSettings(true), sourceKey: 'jpeg-1' })
+    expect(stripped).toMatchObject({ format: 'jpeg', inputFormat: 'jpeg', width: FAKE_JPEG_SIZE, sourceWidth: FAKE_JPEG_SIZE })
+    expect(beforeOf(stripped)?.source).toBeInstanceOf(Blob)
+    const strippedExif = await outputExif()
+    expect(strippedExif?.includes(0xaa)).toBe(false)
+    expect(readOrientation(strippedExif)).toBe(1)
+
+    const garbage = new Blob([new Uint8Array([1, 2, 3, 4])])
+    const kept = await dispatchPreview({ id: 21, file: garbage, name: 'p.jpg', settings: exifSettings(false), sourceKey: 'jpeg-1' })
+    const keptExif = await outputExif()
+    expect(keptExif?.includes(0xaa)).toBe(true)
+    expect(readOrientation(keptExif)).toBe(1)
+    expect(kept.size).toBe(stripped.size)
+
+    const repeat = await dispatchPreview({ id: 22, file: garbage, name: 'p.jpg', settings: exifSettings(true), sourceKey: 'jpeg-1' })
+    expect(repeat.size).toBe(stripped.size)
+    expect((await outputExif())?.includes(0xaa)).toBe(false)
+  })
+
+  it('drops cache writes from a preview that a clear-cache interrupted mid-run', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    class GatedBlob extends Blob {
+      override async arrayBuffer() {
+        await gate
+        return super.arrayBuffer()
+      }
+    }
+    const gated = new GatedBlob([qoiFile()], { type: 'image/qoi' })
+    const settings = { ...DEFAULT_SETTINGS, format: 'tiff' as const }
+    const request: PreviewRequest = { type: 'preview', id: 30, file: gated, name: 'a.qoi', settings, sourceKey: 'race-1' }
+
+    await workerOnMessage?.({ data: { type: 'clear-cache' } } as MessageEvent<WorkerRequest>)
+    posted = []
+    const running = workerOnMessage?.({ data: request } as MessageEvent<WorkerRequest>)
+    await workerOnMessage?.({ data: { type: 'clear-cache' } } as MessageEvent<WorkerRequest>)
+    release?.()
+    await running
+    expect(posted.at(-1)).toMatchObject({ type: 'preview', id: 30, format: 'tiff', width: 16, height: 12 })
+
+    const garbage = new Blob([new Uint8Array([1, 2, 3, 4])])
+    const afterClear = await dispatchWorker({ ...request, id: 31, file: garbage })
+    expect(afterClear.type).toBe('error')
+    const sameSourceNewSettings = await dispatchWorker({ ...request, id: 32, file: garbage, settings: { ...settings, format: 'bmp' } })
+    expect(sameSourceNewSettings.type).toBe('error')
+  })
+
+  it('re-decodes from the file when a cached output cannot be decoded and its source was evicted', async () => {
+    await workerOnMessage?.({ data: { type: 'clear-cache' } } as MessageEvent<WorkerRequest>)
+    const bmpSettings = { ...DEFAULT_SETTINGS, format: 'bmp' as const }
+    const first = await dispatchPreview({ id: 40, file: qoiFile(), name: 'a.qoi', settings: bmpSettings, sourceKey: 'evict-a' })
+    expect(first).toMatchObject({ format: 'bmp', width: 16, height: 12 })
+
+    const other = await dispatchPreview({ id: 41, file: qoiFile(8, 8), name: 'b.qoi', settings: bmpSettings, sourceKey: 'evict-b' })
+    expect(other).toMatchObject({ format: 'bmp', width: 8, height: 8 })
+
+    blobDecodes.length = 0
+    const again = await dispatchPreview({ id: 42, file: qoiFile(), name: 'a.qoi', settings: bmpSettings, sourceKey: 'evict-a' })
+    expect(blobDecodes.some((blob) => blob.type === 'image/bmp')).toBe(true)
+    expect(again).toMatchObject({ id: 42, format: 'bmp', inputFormat: 'qoi', width: 16, height: 12, size: first.size })
+    expect(beforeOf(again)?.width).toBe(16)
+    expect(afterOf(again).width).toBe(16)
+    expect(afterOf(again).closed).toBe(false)
+  })
+
+  it('handles warmup and clear-cache messages without replying', async () => {
+    const messages: Array<WorkerRequest> = [
+      { type: 'warmup', format: 'gif', effortPng: 2 },
+      { type: 'warmup', format: 'original', effortPng: 2 },
+      { type: 'warmup', format: 'png', effortPng: 0 },
+      { type: 'clear-cache' },
+    ]
+    for (const data of messages) {
+      posted = []
+      await workerOnMessage?.({ data } as MessageEvent<WorkerRequest>)
+      expect(posted, data.type).toEqual([])
+    }
   })
 })
