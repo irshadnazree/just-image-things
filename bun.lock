@@ -5,7 +5,7 @@
     "": {
       "name": "app",
       "dependencies": {
-        "@irshadnazree/just-things-ui": "^1.5.0",
+        "@irshadnazree/just-things-ui": "^1.6.1",
         "@jsquash/avif": "^2.1.1",
         "@jsquash/jpeg": "^1.6.0",
         "@jsquash/jxl": "^1.3.0",
@@ -136,7 +136,7 @@
 
     "@interfere/landmines": ["@interfere/landmines@0.3.1", "", { "dependencies": { "@babel/parser": "8.0.4", "@babel/types": "8.0.4", "@oxlint/plugins": "1.81.0", "jsonc-parser": "3.3.1", "oxc-resolver": "11.24.2", "zod": "4.6.6" }, "peerDependencies": { "oxlint": ">=1.81.0" } }, "sha512-w55JbpiBaswGV+kZmp7C1pxfcB/s+UIWuKP2NZpKqgDSpro7SguhBC9rXHa9+2WaTEwny6PO0VUWyQ1CV/Mjbg=="],
 
-    "@irshadnazree/just-things-ui": ["@irshadnazree/just-things-ui@1.5.0", "https://npm.pkg.github.com/download/@irshadnazree/just-things-ui/1.5.0/884fa57f95bb730f52ae9ca2742a296b5feca008", { "peerDependencies": { "@ui-sdk/core": "^0.1.0-beta.16", "@ui-sdk/react": "^0.1.0-beta.16", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-1YWcIZe76ynRpRjR+VMoOd7C+ebXF88bu0c3Te09bipl/15D7yvSbvICn8/1zDlgp5EDWXbHWY4XtxU5nDxgCA=="],
+    "@irshadnazree/just-things-ui": ["@irshadnazree/just-things-ui@1.6.1", "https://npm.pkg.github.com/download/@irshadnazree/just-things-ui/1.6.1/4572f2f7014c3ed60f61232eff9083f81b292b7e", { "peerDependencies": { "@ui-sdk/core": "^0.1.0-beta.16", "@ui-sdk/react": "^0.1.0-beta.16", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-RL/9/tkft0VihsL2D8mj9pnapv/Q8i+Z40L3YWF6ly7H1vGkQtfAvdP6jVYL8i/KrOTM3nkfWRK4ws4X94/UYg=="],
 
     "@jridgewell/resolve-uri": ["@jridgewell/resolve-uri@3.1.2", "", {}, "sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw=="],
 

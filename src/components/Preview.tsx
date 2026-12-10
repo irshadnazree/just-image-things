@@ -1,4 +1,4 @@
-import { Button, Glass, SegmentedControl, Spinner } from '@irshadnazree/just-things-ui'
+import { Button, Glass, Loader, SegmentedControl, Spinner } from '@irshadnazree/just-things-ui'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CONTINUOUS_DEBOUNCE_MS,
@@ -23,6 +23,21 @@ const ZOOM_OPTIONS: Array<{ value: Zoom; label: string }> = [
   { value: 'fit', label: 'Fit' },
   { value: 'actual', label: '1:1' },
 ]
+
+const FADE_EXIT_MS = 280
+
+function useFadePresence(visible: boolean, exitMs = FADE_EXIT_MS) {
+  const [rendered, setRendered] = useState(visible)
+  if (visible && !rendered) {
+    setRendered(true)
+  }
+  useEffect(() => {
+    if (visible || !rendered) { return }
+    const timer = setTimeout(() => setRendered(false), exitMs)
+    return () => clearTimeout(timer)
+  }, [visible, rendered, exitMs])
+  return { mounted: visible || rendered, leaving: !visible && rendered }
+}
 
 function draw(canvas: HTMLCanvasElement | null, bitmap: ImageBitmap) {
   const ctx = canvas?.getContext('bitmaprenderer')
@@ -55,6 +70,7 @@ export function Preview({ runner: externalRunner }: { runner?: PreviewRunner } =
   const prevItemIdRef = useRef<number | undefined>(undefined)
   const prevCollapsedRef = useRef<boolean | undefined>(undefined)
   const prevDiscreteKeyRef = useRef<string | undefined>(undefined)
+  const centeredScrollKeyRef = useRef<string | null>(null)
 
   useEffect(() => (ownsRunner ? () => runner.dispose() : undefined), [runner, ownsRunner])
 
@@ -147,9 +163,13 @@ export function Preview({ runner: externalRunner }: { runner?: PreviewRunner } =
           skipBefore,
           sourceKey,
         })
-        if (!result || stale) {
+        if (stale) {
           result?.before?.close()
           result?.after.close()
+          return
+        }
+        if (!result) {
+          setLoading(false)
           return
         }
         const { before, after, type: _type, ...rest } = result
@@ -216,10 +236,37 @@ export function Preview({ runner: externalRunner }: { runner?: PreviewRunner } =
       stageSize = { width: Math.floor(dims.width * scale), height: Math.floor(dims.height * scale) }
     }
   }
+  const dimsWidth = dims?.width ?? 0
+  const dimsHeight = dims?.height ?? 0
+  const scrollCenterKey =
+    zoom === 'actual' && stageVisible && dimsWidth > 0 && dimsHeight > 0 ? `${itemId ?? ''}:${zoom}` : null
+
+  useLayoutEffect(() => {
+    if (!scrollCenterKey) {
+      if (zoom !== 'actual') { centeredScrollKeyRef.current = null }
+      return
+    }
+    if (centeredScrollKeyRef.current === scrollCenterKey) { return }
+    const el = viewportRef.current
+    if (!el) { return }
+    centeredScrollKeyRef.current = scrollCenterKey
+    el.scrollLeft = Math.max(0, Math.floor((dimsWidth - el.clientWidth) / 2))
+    el.scrollTop = Math.max(0, Math.floor((dimsHeight - el.clientHeight) / 2))
+  }, [scrollCenterKey, zoom, dimsWidth, dimsHeight])
+
+  const viewportVars =
+    viewport.width > 0 && viewport.height > 0
+      ? ({ '--preview-vp-w': `${viewport.width}px`, '--preview-vp-h': `${viewport.height}px` } as React.CSSProperties)
+      : undefined
   const outLabel = meta ? FORMAT_BY_ID[meta.format].label : ''
   const updating = afterReady && isLoading
   const target = settings.format === 'original' ? null : FORMAT_BY_ID[settings.format].label
   const updatingLabel = target && target !== outLabel ? `Updating to ${target}…` : 'Updating…'
+  const showSpinner = isLoading && !stageVisible
+  const showOverlay = isLoading && stageVisible
+  const spinner = useFadePresence(showSpinner)
+  const overlay = useFadePresence(showOverlay)
+  const overlayMounted = stageVisible && overlay.mounted
 
   return (
     <div className={`preview ${collapsed ? 'is-collapsed' : ''}`}>
@@ -228,7 +275,6 @@ export function Preview({ runner: externalRunner }: { runner?: PreviewRunner } =
           Preview
           {item && <span className="jt-muted"> · {item.file.name}</span>}
         </span>
-        {isLoading && <Spinner label="Rendering preview" />}
         <span className="spacer" />
         {!collapsed && (
           <SegmentedControl
@@ -246,58 +292,80 @@ export function Preview({ runner: externalRunner }: { runner?: PreviewRunner } =
 
       {!collapsed && (
         <>
-          <div ref={viewportRef} className={`preview-viewport zoom-${zoom} ${updating ? 'is-updating' : ''}`}>
+          <div className="preview-body">
             <div
-              ref={stageRef}
-              className={`preview-stage ${stageVisible ? 'checker' : ''}`}
-              style={stageSize}
-              onPointerDown={(e) => {
-                if (!afterReady) { return }
-                e.currentTarget.setPointerCapture(e.pointerId)
-                setFromPointer(e.clientX)
-              }}
-              onPointerMove={(e) => {
-                if (afterReady && e.currentTarget.hasPointerCapture(e.pointerId)) { setFromPointer(e.clientX) }
-              }}
+              ref={viewportRef}
+              className={`preview-viewport zoom-${zoom} ${updating ? 'is-updating' : ''}`}
+              style={viewportVars}
             >
-              <canvas ref={afterRef} className="preview-canvas preview-canvas-after" hidden={!afterReady} />
-              <canvas
-                ref={beforeRef}
-                className="preview-canvas"
-                hidden={!stageVisible}
-                style={afterReady ? { clipPath: `inset(0 ${100 - pos}% 0 0)` } : undefined}
-              />
-              {afterReady && (
-                <div
-                  className="compare-handle"
-                  style={{ left: `${pos}%` }}
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Compare original and output"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(pos)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowLeft') { setPos((p) => Math.max(0, p - 5)) }
-                    if (e.key === 'ArrowRight') { setPos((p) => Math.min(100, p + 5)) }
-                  }}
-                >
-                  <span className="compare-knob" aria-hidden>⟷</span>
-                </div>
-              )}
-              {stageVisible && (
-                <>
-                  <Glass level="overlay" render={<span />} className="corner corner-left">
-                    Original
-                  </Glass>
-                  <Glass level="overlay" render={<span />} className="corner corner-right">
-                    {afterReady ? (updating ? updatingLabel : outLabel) : target ? `Rendering ${target}…` : 'Rendering…'}
-                  </Glass>
-                </>
-              )}
-              {activeError && <div className="preview-message error-text">Can’t preview: {activeError}</div>}
-              {!item && <div className="preview-message jt-muted">Select an image to preview</div>}
+              <div
+                key={itemId ?? 'empty'}
+                ref={stageRef}
+                className={`preview-stage ${stageVisible ? 'checker is-revealed' : 'is-pending'}`}
+                style={stageSize}
+                onPointerDown={(e) => {
+                  if (!afterReady) { return }
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  setFromPointer(e.clientX)
+                }}
+                onPointerMove={(e) => {
+                  if (afterReady && e.currentTarget.hasPointerCapture(e.pointerId)) { setFromPointer(e.clientX) }
+                }}
+              >
+                <canvas ref={afterRef} className="preview-canvas preview-canvas-after" hidden={!afterReady} />
+                <canvas
+                  ref={beforeRef}
+                  className="preview-canvas"
+                  hidden={!stageVisible}
+                  style={afterReady ? { clipPath: `inset(0 ${100 - pos}% 0 0)` } : undefined}
+                />
+                {afterReady && (
+                  <div
+                    className="compare-handle"
+                    style={{ left: `${pos}%` }}
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Compare original and output"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(pos)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowLeft') { setPos((p) => Math.max(0, p - 5)) }
+                      if (e.key === 'ArrowRight') { setPos((p) => Math.min(100, p + 5)) }
+                    }}
+                  >
+                    <span className="compare-knob" aria-hidden>⟷</span>
+                  </div>
+                )}
+                {overlayMounted && (
+                  <div className={`preview-loader-track ${overlay.leaving ? 'is-leaving' : ''}`}>
+                    <Loader
+                      variant="overlay"
+                      size="fill"
+                      label={overlay.leaving ? undefined : 'Rendering preview'}
+                      className="preview-loader"
+                    />
+                  </div>
+                )}
+                {stageVisible && (
+                  <>
+                    <Glass level="overlay" render={<span />} className="corner corner-left">
+                      Original
+                    </Glass>
+                    <Glass level="overlay" render={<span />} className="corner corner-right">
+                      {afterReady ? (updating ? updatingLabel : outLabel) : target ? `Rendering ${target}…` : 'Rendering…'}
+                    </Glass>
+                  </>
+                )}
+              </div>
             </div>
+            {spinner.mounted && (
+              <div className={`preview-spinner ${spinner.leaving ? 'is-leaving' : ''}`}>
+                <Spinner size="lg" label={spinner.leaving ? undefined : 'Rendering preview'} />
+              </div>
+            )}
+            {activeError && <div className="preview-message error-text">Can’t preview: {activeError}</div>}
+            {!item && <div className="preview-message jt-muted">Select an image to preview</div>}
           </div>
           <div className={`preview-stats jt-num ${updating ? 'is-updating' : ''}`}>
             {afterReady && item ? (
