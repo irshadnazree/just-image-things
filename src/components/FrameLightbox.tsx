@@ -169,11 +169,11 @@ export function FrameLightbox({
             <Chevron d="M10 3.5 5.5 8l4.5 4.5" />
           </Button>
 
-          <div className="lightbox-media checker">
+          <div className="lightbox-media">
             <img
               src={fullUrl ?? frame.thumbUrl}
               alt={`${fullLabel} at ${formatTimecode(frame.timestamp)}`}
-              className="lightbox-img"
+              className="lightbox-img checker"
             />
           </div>
 
