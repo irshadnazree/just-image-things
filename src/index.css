@@ -1218,8 +1218,11 @@ fieldset:disabled {
 /* The lightbox is a Dialog stretched to the whole viewport. */
 .jt-dialog.lightbox {
   inset: 0;
-  width: auto;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
   max-height: none;
+  margin: 0;
   gap: 0;
   padding: 0;
   overflow: hidden;
@@ -1227,9 +1230,11 @@ fieldset:disabled {
   border-radius: 0;
   background: color-mix(in oklab, var(--jt-base) 94%, black);
   transform: none;
+  scale: none;
 }
 .jt-dialog.lightbox:where([data-starting-style], [data-ending-style]) {
   transform: none;
+  scale: none;
 }
 
 .lightbox-bar {
