@@ -1319,26 +1319,17 @@ fieldset:disabled {
 
 /* ---------- lightbox ---------- */
 
-/* The lightbox is a Dialog stretched to the whole viewport. */
+/*
+ * The lightbox is a large popup over the dimmed page. Its size is fixed, not fit to content,
+ * so stepping between frames or swapping the thumbnail for the full frame never resizes it.
+ */
 .jt-dialog.lightbox {
-  inset: 0;
-  width: 100vw;
-  height: 100dvh;
-  max-width: none;
+  width: min(1200px, calc(100vw - 48px));
+  height: min(860px, calc(var(--visual-viewport-height, 100dvh) - 48px));
   max-height: none;
-  margin: 0;
   gap: 0;
   padding: 0;
   overflow: hidden;
-  border: 0;
-  border-radius: 0;
-  background: color-mix(in oklab, var(--jt-base) 94%, black);
-  transform: none;
-  scale: none;
-}
-.jt-dialog.lightbox:where([data-starting-style], [data-ending-style]) {
-  transform: none;
-  scale: none;
 }
 
 .lightbox-bar {
@@ -1377,11 +1368,15 @@ fieldset:disabled {
   padding: 16px;
 }
 
-/* Fills the space between the bars, so the frame fits whatever height the wrapped bars leave. */
+/*
+ * Fills the space between the bars. As a size container it lets the frame compute its fitted box
+ * from the video's aspect ratio, so the thumbnail and the full frame render at the same size.
+ */
 .lightbox-media {
   position: relative;
   min-width: 0;
   min-height: 0;
+  container-type: size;
 }
 
 .lightbox-img {
@@ -1390,10 +1385,10 @@ fieldset:disabled {
   margin: auto;
   display: block;
   box-sizing: border-box;
-  max-width: 100%;
-  max-height: 100%;
+  width: min(100cqw, 100cqh * var(--frame-ar, 1.7778));
+  height: min(100cqh, 100cqw / var(--frame-ar, 1.7778));
   object-fit: contain;
-  border-radius: var(--jt-radius-float);
+  border-radius: var(--jt-radius-control);
   border: 1px solid var(--jt-line);
   box-shadow: var(--jt-shadow-sm);
 }
@@ -1421,6 +1416,11 @@ fieldset:disabled {
   .frame-grid-scroll {
     min-height: 60vh;
   }
+  .jt-dialog.lightbox {
+    width: calc(100vw - 16px);
+    height: calc(var(--visual-viewport-height, 100dvh) - 16px);
+  }
+
   .lightbox-stage {
     grid-template-columns: 36px minmax(0, 1fr) 36px;
     padding: 8px;

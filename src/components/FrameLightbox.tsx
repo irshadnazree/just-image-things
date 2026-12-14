@@ -1,5 +1,6 @@
 import { Button, Dialog, DialogContent, Spinner, Tag } from '@irshadnazree/just-things-ui'
 import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { formatFrameLabel, formatTimecode } from '../lib/video-frames'
 import type { FrameRecord, VideoMetadata } from '../lib/video-frames'
 
@@ -9,9 +10,9 @@ interface FrameLightboxProps {
   frames: Array<FrameRecord>
   activeIndex: number
   meta: VideoMetadata
-  selected: ReadonlySet<number>
   /** Whether frames can be selected; the Select button and S shortcut only show in select mode. */
   selectMode: boolean
+  selected: ReadonlySet<number>
   copiedIndex: number | null
   busyCopyIndex: number | null
   renderPreview: (sourceTimestamp: number, signal: AbortSignal) => Promise<Blob>
@@ -29,15 +30,15 @@ const Chevron = ({ d }: { d: string }) => (
 )
 
 /**
- * Full-screen frame viewer. Dialog handles focus trapping, Escape, scroll locking and
+ * Popup frame viewer. Dialog handles focus trapping, Escape, scroll locking and
  * returning focus; this component adds frame stepping and the S / C / D shortcuts.
  */
 export function FrameLightbox({
   frames,
   activeIndex,
   meta,
-  selected,
   selectMode,
+  selected,
   copiedIndex,
   busyCopyIndex,
   renderPreview,
@@ -174,7 +175,10 @@ export function FrameLightbox({
             <Chevron d="M10 3.5 5.5 8l4.5 4.5" />
           </Button>
 
-          <div className="lightbox-media">
+          <div
+            className="lightbox-media"
+            style={{ '--frame-ar': meta.width > 0 && meta.height > 0 ? meta.width / meta.height : 16 / 9 } as CSSProperties}
+          >
             <img
               src={fullUrl ?? frame.thumbUrl}
               alt={`${fullLabel} at ${formatTimecode(frame.timestamp)}`}
