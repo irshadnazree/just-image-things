@@ -1204,7 +1204,9 @@ export default function VideoFramesPage() {
                       Clear
                     </Button>
                   </div>
-                  <Switch label="Select" checked={selectMode} onCheckedChange={handleSelectModeChange} />
+                  <Surface padding="none" className="video-select-toggle">
+                    <Switch label="Select" checked={selectMode} onCheckedChange={handleSelectModeChange} />
+                  </Surface>
                   <SegmentedControl
                     size="sm"
                     aria-label="Thumbnail size"

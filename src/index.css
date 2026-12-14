@@ -1167,6 +1167,15 @@ fieldset:disabled {
   flex-wrap: wrap;
 }
 
+/* The Select switch sits in its own pill so it reads as a control group, not loose text. */
+.video-select-toggle {
+  display: flex;
+  align-items: center;
+  height: var(--jt-control-h-sm);
+  padding-inline: var(--jt-space-2) var(--jt-space-3);
+  border-radius: 999px;
+}
+
 /*
  * Selection actions keep their space while select mode is off, so toggling it never moves the
  * switch or the size control; they only fade in and become interactive.
