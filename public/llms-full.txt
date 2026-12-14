@@ -4,7 +4,7 @@
 
 - Website: https://image.ruxera.com/
 - Test Image Generator: https://image.ruxera.com/generate
-- Video Frame Extractor: https://image.ruxera.com/image-preview
+- Video Frame Extractor: https://image.ruxera.com/video-frames
 - Concise index: https://image.ruxera.com/llms.txt
 - Source repository: https://github.com/irshadnazree/just-image-things
 
@@ -287,9 +287,9 @@ The `/generate` page creates deterministic synthetic test images completely loca
 
 ---
 
-## 7b. Video Frame Extractor (`https://image.ruxera.com/image-preview`)
+## 7b. Video Frame Extractor (`https://image.ruxera.com/video-frames`)
 
-The `/image-preview` page parses video files locally in a Web Worker using hardware-accelerated WebCodecs (`mediabunny`), with an automatic `<video>` element fallback:
+The `/video-frames` page parses video files locally in a Web Worker using hardware-accelerated WebCodecs (`mediabunny`), with an automatic `<video>` element fallback:
 
 - **Input formats**: MP4, MOV, WebM, MKV, OGG, MPEG-TS (H.264, HEVC, VP8, VP9, AV1 where supported by the browser).
 - **Extraction modes**: All frames (up to 5,000 per scan), Keyframes (I-frames from container index), fixed FPS (`1–120`), Every Nth frame, and optional start/end time range in seconds.

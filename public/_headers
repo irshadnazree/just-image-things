@@ -23,7 +23,7 @@
 /generate
   Link: </llms.txt>; rel="alternate"; type="text/plain"; title="LLM Documentation", </llms-full.txt>; rel="alternate"; type="text/plain"; title="Full LLM Documentation"
 
-/image-preview
+/video-frames
   Link: </llms.txt>; rel="alternate"; type="text/plain"; title="LLM Documentation", </llms-full.txt>; rel="alternate"; type="text/plain"; title="Full LLM Documentation"
 
 /*

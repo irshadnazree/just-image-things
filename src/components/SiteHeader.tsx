@@ -9,15 +9,15 @@ import {
 } from '@irshadnazree/just-things-ui'
 import { handleNavClick } from '../app/router'
 
-type Route = '/' | '/generate' | '/image-preview'
+type Route = '/' | '/generate' | '/video-frames'
 
 const TOOLS: Array<{ to: Exclude<Route, '/'>; label: string }> = [
   { to: '/generate', label: 'Generate' },
-  { to: '/image-preview', label: 'Video frames' },
+  { to: '/video-frames', label: 'Video frames' },
 ]
 
 /** The shared just image things header: wordmark home link, local-only badge, Convert link and Tools menu, Source and theme. */
-export function SiteHeader({ current, badgeTitle }: { current: Route; badgeTitle: string }) {
+export function SiteHeader({ current, badgeTitle }: { current?: Route; badgeTitle: string }) {
   const onToolPage = TOOLS.some((t) => t.to === current)
   return (
     <AppHeader

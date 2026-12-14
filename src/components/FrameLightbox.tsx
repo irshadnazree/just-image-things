@@ -1,5 +1,6 @@
 import { Button, Dialog, DialogContent, Spinner, Tag } from '@irshadnazree/just-things-ui'
 import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { formatFrameLabel, formatTimecode } from '../lib/video-frames'
 import type { FrameRecord, VideoMetadata } from '../lib/video-frames'
 
@@ -9,6 +10,8 @@ interface FrameLightboxProps {
   frames: Array<FrameRecord>
   activeIndex: number
   meta: VideoMetadata
+  /** Whether frames can be selected; the Select button and S shortcut only show in select mode. */
+  selectMode: boolean
   selected: ReadonlySet<number>
   copiedIndex: number | null
   busyCopyIndex: number | null
@@ -27,13 +30,14 @@ const Chevron = ({ d }: { d: string }) => (
 )
 
 /**
- * Full-screen frame viewer. Dialog handles focus trapping, Escape, scroll locking and
+ * Popup frame viewer. Dialog handles focus trapping, Escape, scroll locking and
  * returning focus; this component adds frame stepping and the S / C / D shortcuts.
  */
 export function FrameLightbox({
   frames,
   activeIndex,
   meta,
+  selectMode,
   selected,
   copiedIndex,
   busyCopyIndex,
@@ -83,7 +87,7 @@ export function FrameLightbox({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault()
         if (activeIndex < frames.length - 1) { onChangeIndex(activeIndex + 1) }
-      } else if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      } else if (selectMode && (e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault()
         onToggleSelect(frame.index)
       } else if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -96,7 +100,7 @@ export function FrameLightbox({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeIndex, frame, frames.length, onChangeIndex, onCopy, onDownload, onToggleSelect])
+  }, [activeIndex, frame, frames.length, onChangeIndex, onCopy, onDownload, onToggleSelect, selectMode])
 
   if (!frame) { return null }
 
@@ -133,13 +137,15 @@ export function FrameLightbox({
             {failed && <span className="note error-text">Full resolution unavailable — showing thumbnail</span>}
           </div>
           <div className="lightbox-actions">
-            <Button
-              size="sm"
-              variant={isSelected ? 'primary' : 'secondary'}
-              onClick={() => onToggleSelect(frame.index)}
-            >
-              {isSelected ? 'Selected' : 'Select'}
-            </Button>
+            {selectMode && (
+              <Button
+                size="sm"
+                variant={isSelected ? 'primary' : 'secondary'}
+                onClick={() => onToggleSelect(frame.index)}
+              >
+                {isSelected ? 'Selected' : 'Select'}
+              </Button>
+            )}
             <Button size="sm" variant="secondary" disabled={isCopying} onClick={() => onCopy(frame)}>
               {isCopied ? 'Copied' : isCopying ? 'Copying…' : 'Copy'}
             </Button>
@@ -169,7 +175,10 @@ export function FrameLightbox({
             <Chevron d="M10 3.5 5.5 8l4.5 4.5" />
           </Button>
 
-          <div className="lightbox-media">
+          <div
+            className="lightbox-media"
+            style={{ '--frame-ar': meta.width > 0 && meta.height > 0 ? meta.width / meta.height : 16 / 9 } as CSSProperties}
+          >
             <img
               src={fullUrl ?? frame.thumbUrl}
               alt={`${fullLabel} at ${formatTimecode(frame.timestamp)}`}
@@ -193,7 +202,7 @@ export function FrameLightbox({
             {activeIndex + 1} / {frames.length}
           </span>
           <span className="for-pointer">
-            ←/→ step · S select · C copy · D download · Esc close
+            ←/→ step{selectMode ? ' · S select' : ''} · C copy · D download · Esc close
           </span>
         </div>
       </DialogContent>

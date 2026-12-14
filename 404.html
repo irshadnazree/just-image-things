@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-jt-palette="orange">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Page not found — just image things</title>
+    <meta
+      name="description"
+      content="This page does not exist. Convert, compress, and resize images, generate test images, or extract video frames locally in your browser."
+    />
+    <meta name="robots" content="noindex, follow" />
+    <meta name="theme-color" content="#ca4220" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Stored theme on <html> before first paint. Same string as themeScript from just-things-ui. -->
+    <script>
+      (function(){try{var t=localStorage.getItem("jt-theme");if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}})()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <main style="max-width:48rem;margin:2rem auto;padding:0 1.25rem;font-family:system-ui,sans-serif;line-height:1.6">
+        <h1>Page not found — just image things</h1>
+        <p>This page does not exist.</p>
+        <p>
+          <a href="/">Batch Image Converter</a> ·
+          <a href="/generate">Test Image Generator</a> ·
+          <a href="/video-frames">Video Frame Extractor</a>
+        </p>
+      </main>
+    </noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

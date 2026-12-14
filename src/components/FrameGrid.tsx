@@ -19,6 +19,8 @@ interface FrameGridProps {
   frames: Array<FrameRecord>
   aspectRatio: number
   density: GridDensity
+  /** When off, clicking a frame opens its preview; when on, it toggles selection. */
+  selectMode: boolean
   selected: ReadonlySet<number>
   copiedIndex: number | null
   busyCopyIndex: number | null
@@ -32,6 +34,7 @@ export function FrameGrid({
   frames,
   aspectRatio,
   density,
+  selectMode,
   selected,
   copiedIndex,
   busyCopyIndex,
@@ -123,7 +126,7 @@ export function FrameGrid({
             }}
           >
             {visibleFrames.map((frame) => {
-              const isSelected = selected.has(frame.index)
+              const isSelected = selectMode && selected.has(frame.index)
               const isCopied = copiedIndex === frame.index
               const isCopying = busyCopyIndex === frame.index
               const label = formatFrameLabel(frame.frameNumber, frame.numbering)
@@ -139,10 +142,16 @@ export function FrameGrid({
                   <button
                     type="button"
                     className="frame-card-hit"
-                    aria-pressed={isSelected}
-                    aria-label={`Select ${fullLabel} at ${formatTimecode(frame.timestamp)}`}
-                    onClick={(e) => onToggleSelect(frame.index, e.shiftKey)}
-                    onDoubleClick={() => onInspect(frame.index)}
+                    aria-pressed={selectMode ? isSelected : undefined}
+                    aria-label={`${selectMode ? 'Select' : 'Preview'} ${fullLabel} at ${formatTimecode(frame.timestamp)}`}
+                    onClick={(e) => {
+                      if (selectMode) {
+                        onToggleSelect(frame.index, e.shiftKey)
+                      } else {
+                        onInspect(frame.index)
+                      }
+                    }}
+                    onDoubleClick={selectMode ? () => onInspect(frame.index) : undefined}
                   >
                     <div className="frame-thumb-wrap" style={{ height: thumbHeight }}>
                       <img
@@ -152,13 +161,15 @@ export function FrameGrid({
                         decoding="async"
                         draggable={false}
                       />
-                      <span className={`frame-check ${isSelected ? 'is-checked' : ''}`} aria-hidden>
-                        {isSelected && (
-                          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2">
-                            <path d="M2 6.2 4.7 9 10 3" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        )}
-                      </span>
+                      {selectMode && (
+                        <span className={`frame-check ${isSelected ? 'is-checked' : ''}`} aria-hidden>
+                          {isSelected && (
+                            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2">
+                              <path d="M2 6.2 4.7 9 10 3" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          )}
+                        </span>
+                      )}
                       {frame.isKeyframe && (
                         <Glass level="overlay" render={<span />} className="frame-kf-tag">
                           KEY
