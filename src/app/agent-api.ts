@@ -142,8 +142,8 @@ async function run(flags?: LooseFlags | string, opts: RunOptions = {}): Promise<
   return report
 }
 
-function clear() {
-  if (useStore.getState().running) { return }
+export function clear() {
+  if (useStore.getState().running) { throw new Error('A run is already in progress; wait for it to finish before calling clear().') }
   useStore.getState().clear()
   revokeAgentBlobUrls()
 }

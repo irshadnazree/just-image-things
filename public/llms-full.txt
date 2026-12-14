@@ -75,7 +75,7 @@ Agents with browser automation tools (Playwright, Puppeteer, CDP, T3 Code previe
 | `extractVideoFrames(opts?)` | `(opts?: ExtractVideoFramesOptions) => Promise<VideoFramesReport>` | Extracts video frames (see §7b). |
 | `files()` | `() => Array<{ path: string, size: number, status: ItemStatus }>` | Lists currently queued images. |
 | `settings()` | `() => Settings` | Returns the active `Settings` object. |
-| `clear()` | `() => void` | Clears queued items and run stats (no-op while a run is active) and revokes `blob:` URLs returned by earlier `save: "none"` calls. |
+| `clear()` | `() => void` | Clears queued items and run stats (throws while a run is active) and revokes `blob:` URLs returned by earlier `save: "none"` calls. |
 
 ### `RunReport` JSON Schema (returned by `window.justImageThings.run()`)
 

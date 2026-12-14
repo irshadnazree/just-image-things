@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { syncWebMcpForRoute, webMcpToolsForPath } from '../agent-api'
+import { clear, syncWebMcpForRoute, webMcpToolsForPath } from '../agent-api'
+import { useStore } from '../store'
 import { getModelContext, registerWebMcpTools } from '../webmcp'
 import type { ModelContextLike, WebMcpTool } from '../webmcp'
 
@@ -191,5 +192,17 @@ describe('route-scoped WebMCP tools', () => {
     await expect(video.execute({ mode: 'everything' })).rejects.toThrow(/mode must be one of/)
     await expect(video.execute({ fps: 500 })).rejects.toThrow(/fps must be between 1 and 120/)
     await expect(video.execute({})).rejects.toThrow(/input#jit-video-file/)
+  })
+})
+
+describe('clear', () => {
+  it('throws instead of silently ignoring the call while a run is active', () => {
+    useStore.setState({ running: true })
+    try {
+      expect(() => clear()).toThrow(/run is already in progress/)
+    } finally {
+      useStore.setState({ running: false })
+    }
+    expect(() => clear()).not.toThrow()
   })
 })
