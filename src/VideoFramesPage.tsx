@@ -1057,8 +1057,7 @@ export default function VideoFramesPage() {
                 {extracting && <Spinner label="Extracting frames" />}
                 <span className="spacer" />
                 <div className="video-toolbar-controls">
-                  <Switch label="Select" checked={selectMode} onCheckedChange={handleSelectModeChange} />
-                  {selectMode && (
+                  <div className={`video-select-actions ${selectMode ? 'is-active' : ''}`} inert={!selectMode}>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -1067,17 +1066,14 @@ export default function VideoFramesPage() {
                     >
                       Select all
                     </Button>
-                  )}
-                  {selectMode && selected.size > 0 && (
-                    <>
-                      <Button size="sm" variant="ghost" onClick={handleInvertSelection}>
-                        Invert
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={handleClearSelection}>
-                        Clear
-                      </Button>
-                    </>
-                  )}
+                    <Button size="sm" variant="ghost" disabled={selected.size === 0} onClick={handleInvertSelection}>
+                      Invert
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={selected.size === 0} onClick={handleClearSelection}>
+                      Clear
+                    </Button>
+                  </div>
+                  <Switch label="Select" checked={selectMode} onCheckedChange={handleSelectModeChange} />
                   <SegmentedControl
                     size="sm"
                     aria-label="Thumbnail size"

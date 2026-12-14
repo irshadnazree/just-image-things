@@ -1128,6 +1128,29 @@ fieldset:disabled {
   flex-wrap: wrap;
 }
 
+/*
+ * Selection actions keep their space while select mode is off, so toggling it never moves the
+ * switch or the size control; they only fade in and become interactive.
+ */
+.video-select-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--jt-duration-fade) var(--jt-ease-out),
+    visibility 0s linear var(--jt-duration-fade);
+}
+
+.video-select-actions.is-active {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--jt-duration-fade) var(--jt-ease-out),
+    visibility 0s;
+}
+
 .video-selected-pill {
   color: var(--jt-accent-2-text);
   font-weight: 600;
