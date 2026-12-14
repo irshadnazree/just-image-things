@@ -48,7 +48,7 @@
             "@id": "https://image.ruxera.com/#website",
             "url": "https://image.ruxera.com/",
             "name": "just image things",
-            "description": "Free browser-based batch image converter, compressor, resizer, renamer, and test image generator running locally with WebAssembly."
+            "description": "Free browser-based batch image converter, compressor, resizer, renamer, test image generator, and video frame extractor running locally with WebAssembly and WebCodecs."
           },
           {
             "@type": "WebApplication",
@@ -76,7 +76,8 @@
               "Batch rename with templates ({name}, {n}, {n:3}, {w}, {h}, {date}, {fmt})",
               "Strip EXIF and GPS metadata from re-encoded images automatically while applying EXIF orientation",
               "URL link settings, browser scripting API (window.justImageThings), WebMCP tools, and headless CLI",
-              "Deterministic synthetic test image generator with target file size search at /generate"
+              "Deterministic synthetic test image generator with target file size search at /generate",
+              "Local video frame extractor at /video-frames: all frames, fixed FPS, every Nth frame, or keyframes within a time range, exported as PNG, WebP, or JPEG"
             ],
             "softwareHelp": {
               "@type": "CreativeWork",
@@ -121,6 +122,14 @@
                 "acceptedAnswer": {
                   "@type": "Answer",
                   "text": "Yes. Visit https://image.ruxera.com/generate to synthesize deterministic test images locally by dimensions (up to 8192x8192 / 40 MP), colour complexity, seed, output format, and optional target file size."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I extract frames from a video?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Visit https://image.ruxera.com/video-frames to extract frames from MP4, MOV, WebM, MKV, and other videos locally with hardware-accelerated WebCodecs. Sample all frames, a fixed FPS, every Nth frame, or keyframes within a time range, copy any frame to the clipboard as PNG, or download selected frames as PNG, WebP, or JPEG in a ZIP, a folder, or as individual files. Nothing is uploaded."
                 }
               }
             ]

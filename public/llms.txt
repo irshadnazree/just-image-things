@@ -1,6 +1,6 @@
 # just image things
 
-> Free, open-source browser-based batch image converter, compressor, resizer, renamer, and deterministic test-image generator. Everything runs locally on-device with WebAssembly — no files are ever uploaded.
+> Free, open-source browser-based batch image converter, compressor, resizer, renamer, deterministic test-image generator, and video frame extractor. Everything runs locally on-device with WebAssembly and WebCodecs — no files are ever uploaded.
 
 Live app: https://image.ruxera.com/
 Test image generator: https://image.ruxera.com/generate
@@ -10,9 +10,10 @@ Source code & repository agent guide: https://github.com/irshadnazree/just-image
 
 ## Documentation
 
-- [Complete LLM & Agent Reference](https://image.ruxera.com/llms-full.txt): Full flag reference, presets, format matrix, JSON report schemas, WebMCP tools, CLI reference, `/generate` guide, and task recipes.
+- [Complete LLM & Agent Reference](https://image.ruxera.com/llms-full.txt): Full flag reference, presets, format matrix, JSON report schemas, WebMCP tools, CLI reference, `/generate` and `/video-frames` guides, and task recipes.
 - [Batch Image Converter](https://image.ruxera.com/): Convert, compress, resize, and rename images or entire folder trees locally in WebAssembly.
 - [Test Image Generator](https://image.ruxera.com/generate): Generate deterministic test images by dimensions, colour complexity, seed, format, and target file size.
+- [Video Frame Extractor](https://image.ruxera.com/video-frames): Extract, inspect, copy, and batch download video frames as PNG, WebP, or JPEG locally with WebCodecs.
 - [GitHub Repository & AGENTS.md](https://github.com/irshadnazree/just-image-things): Source code, headless CLI runner, and contributor guide.
 
 ## Use with a browser agent (recommended, zero UI clicking)
@@ -64,3 +65,10 @@ Open `https://image.ruxera.com/generate` to synthesize deterministic placeholder
 - Complexity (`0–100`: Flat, Gradient, Shapes, Detailed, Noise) and deterministic PRNG seed (`0–2147483647`).
 - Optional target file size (KB/MB) — binary searches quality and complexity (up to 14 attempts) to land within ±10%.
 - Encodes to all 10 output formats (`webp`, `avif`, `jpeg`, `png`, `jxl`, `gif`, `tiff`, `bmp`, `ico`, `qoi`).
+
+## Video frame extractor (`/video-frames`)
+
+Open `https://image.ruxera.com/video-frames` to extract frames from a video locally (UI only; not exposed to `window.justImageThings`, WebMCP, or the CLI):
+- Input: MP4/M4V, MOV, WebM, MKV, OGG/OGV, MPEG-TS (`.ts`, `.mts`, `.m2ts`), 3GP; decoded in a Web Worker with hardware-accelerated WebCodecs (`mediabunny`), falling back to a `<video>` element when needed. Codec support (H.264, HEVC, VP8, VP9, AV1) depends on the browser.
+- Sampling modes: All frames, Fixed FPS (`1–120`), Every Nth frame (`1–1000`), or Keyframes only, with an optional start/end time range in seconds (up to 5,000 frames per scan).
+- Export: full-resolution PNG, WebP, or JPEG (quality `10–100` for WebP/JPEG) — single frame, or batch selected/all frames as a streaming ZIP, a folder (File System Access, Chromium), or individual files. Copy any frame to the clipboard as PNG.
