@@ -271,4 +271,29 @@ describe('WarmWorkerPool', () => {
     expect(reused).toBe(pool)
     expect(reused.limit).toBe(2)
   })
+
+  it('trims excess idle workers to maxWarmWorkers on release', async () => {
+    const { workers, createWorker } = factory()
+    const warm = new WarmWorkerPool({ createWorker, maxWarmWorkers: 2 })
+
+    const pool = warm.acquire(5)
+    await runAll(pool, workers, [1, 2, 3, 4, 5])
+    expect(pool.size).toBe(5)
+
+    warm.release(5)
+    expect(pool.size).toBe(2)
+    expect(workers.filter((w) => w.terminated)).toHaveLength(3)
+    expect(workers.filter((w) => !w.terminated)).toHaveLength(2)
+  })
+
+  it('disposes immediately on release when disposeNow is true (e.g. multi-threaded batch)', async () => {
+    const { workers, createWorker } = factory()
+    const warm = new WarmWorkerPool({ createWorker })
+
+    const pool = warm.acquire(2)
+    await runAll(pool, workers, [1, 2])
+    warm.release(2, true)
+    expect(warm.current).toBeNull()
+    expect(workers.every((w) => w.terminated)).toBe(true)
+  })
 })

@@ -74,7 +74,22 @@ function defaultOutDir(paths: Array<string>): string {
   return join(dirname(first), 'images_processed')
 }
 
-const SITE_SOURCES = ['agent.html', 'vite.config.ts', 'package.json', 'bun.lock', 'src/agent', 'src/app', 'src/lib', 'src/worker']
+const SITE_SOURCES = [
+  'agent.html',
+  'vite.config.ts',
+  'package.json',
+  'bun.lock',
+  'tsconfig.json',
+  'tsconfig.app.json',
+  '.env',
+  '.env.local',
+  '.env.agent',
+  '.env.agent.local',
+  'src/agent',
+  'src/app',
+  'src/lib',
+  'src/worker',
+]
 
 const isTestPath = (name: string) => name === '__tests__' || /\.(test|spec)\.[cm]?[jt]sx?$/.test(name)
 
@@ -550,8 +565,8 @@ async function run(opts: CliOptions): Promise<number> {
   }, 5000)
   let result: { ok: true } | { ok: false; message: string }
   try {
-    process.once('SIGINT', onSignal)
-    process.once('SIGTERM', onSignal)
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
     browser = launchBrowser(browserBin, `http://127.0.0.1:${port}/agent.html?agent=${token}`, opts.headed)
     browser.proc.on('exit', (code) => settle({ ok: false, message: `The browser exited unexpectedly (code ${code}).` }))
     browser.proc.on('error', (err) => settle({ ok: false, message: `Could not start ${browserBin}: ${err.message}` }))
@@ -559,9 +574,9 @@ async function run(opts: CliOptions): Promise<number> {
   } finally {
     clearTimeout(loadTimer)
     clearInterval(watchdog)
+    await browser?.cleanup()
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
-    await browser?.cleanup()
     server.closeAllConnections()
     server.close()
   }

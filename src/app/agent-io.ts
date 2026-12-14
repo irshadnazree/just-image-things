@@ -122,6 +122,10 @@ function baseName(name: string): string {
   return name.split(/[\\/]/).at(-1)?.trim() ?? ''
 }
 
+function specificMime(mime: string): string {
+  return mime && mime !== 'application/octet-stream' ? mime : ''
+}
+
 function sniffMime(bytes: Uint8Array): string {
   const format = sniffFormat(bytes)
   if (!format) { return '' }
@@ -151,7 +155,11 @@ export function decodeInline(input: InlineInput, fallbackStem = 'file'): Decoded
   const data = spec.data.trim()
   const decoded = /^data:/i.test(data) ? parseDataUrl(data) : { bytes: base64ToBytes(data), mime: '' }
   const givenName = typeof spec.name === 'string' ? baseName(spec.name) : ''
-  const mime = (typeof spec.mime === 'string' && spec.mime.trim().toLowerCase()) || decoded.mime || mimeForName(givenName) || sniffMime(decoded.bytes)
+  const mime =
+    specificMime(typeof spec.mime === 'string' ? spec.mime.trim().toLowerCase() : '') ||
+    specificMime(decoded.mime) ||
+    mimeForName(givenName) ||
+    sniffMime(decoded.bytes)
   let name = givenName
   const ext = extensionForMime(mime)
   if (!name) {

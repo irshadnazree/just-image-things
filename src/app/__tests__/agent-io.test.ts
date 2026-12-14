@@ -76,6 +76,12 @@ describe('decodeInline', () => {
     expect(file.type).toBe('image/png')
     expect([...new Uint8Array(await file.arrayBuffer())]).toEqual(PNG_HEADER)
   })
+  it('sniffs image magic bytes when given application/octet-stream without a filename', () => {
+    const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
+    const decoded = decodeInline(`data:application/octet-stream;base64,${bytesToBase64(pngHeader)}`, 'image-1')
+    expect(decoded.mime).toBe('image/png')
+    expect(decoded.name).toBe('image-1.png')
+  })
 })
 
 describe('base64 helpers', () => {

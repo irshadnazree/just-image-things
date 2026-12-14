@@ -41,6 +41,18 @@ export function getModelContext(
 
 const noop = () => {}
 
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (typeof value === 'object' || typeof value === 'function') && value !== null && typeof (value as PromiseLike<unknown>).then === 'function'
+}
+
+function tryUnregister(mc: ModelContextLike, name: string) {
+  try {
+    Promise.resolve(mc.unregisterTool?.(name)).catch(noop)
+  } catch {
+    noop()
+  }
+}
+
 /**
  * Register tools with WebMCP and return a cleanup that unregisters them (aborting the
  * registration signal and, for older builds, calling `unregisterTool`). Never throws or
@@ -51,11 +63,27 @@ export function registerWebMcpTools(tools: ReadonlyArray<WebMcpTool>, mc: ModelC
   const controller = new AbortController()
   const names: Array<string> = []
   const pending: Array<Promise<unknown>> = []
+  let disposed = false
   for (const tool of tools) {
     try {
       const result = mc.registerTool(tool, { signal: controller.signal })
-      names.push(tool.name)
-      pending.push(Promise.resolve(result).catch(noop))
+      if (isThenable(result)) {
+        pending.push(
+          Promise.resolve(result).then(
+            () => {
+              if (disposed) {
+                tryUnregister(mc, tool.name)
+              } else {
+                names.push(tool.name)
+              }
+            },
+            noop,
+          ),
+        )
+      } else {
+        names.push(tool.name)
+        pending.push(Promise.resolve())
+      }
     } catch {
       continue
     }
@@ -67,16 +95,11 @@ export function registerWebMcpTools(tools: ReadonlyArray<WebMcpTool>, mc: ModelC
       noop()
     }
   }
-  let disposed = false
   return () => {
     if (disposed) { return }
     disposed = true
     for (const name of names) {
-      try {
-        Promise.resolve(mc.unregisterTool?.(name)).catch(noop)
-      } catch {
-        continue
-      }
+      tryUnregister(mc, name)
     }
     controller.abort()
   }

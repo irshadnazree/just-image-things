@@ -122,8 +122,8 @@ async function run(flags?: LooseFlags | string, opts: RunOptions = {}): Promise<
     throw new Error('save must be "files", "zip" or "none".')
   }
   if (opts.signal?.aborted) { throw abortError('Conversion cancelled.') }
-  if (flags !== undefined) { configure(flags) }
   if (useStore.getState().running) { throw new Error('A run is already in progress') }
+  if (flags !== undefined) { configure(flags) }
   if (opts.images !== undefined) { addImages(opts.images) }
   const store = useStore.getState()
   if (!store.items.length) {
@@ -143,6 +143,7 @@ async function run(flags?: LooseFlags | string, opts: RunOptions = {}): Promise<
 }
 
 function clear() {
+  if (useStore.getState().running) { return }
   useStore.getState().clear()
   revokeAgentBlobUrls()
 }
@@ -216,7 +217,7 @@ const CONVERT_TOOLS: ReadonlyArray<WebMcpTool> = [
     description: 'List the images queued on the page.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
-    execute: async () => files(),
+    execute: async () => ({ files: files() }),
   },
 ]
 

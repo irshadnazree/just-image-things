@@ -4,7 +4,7 @@ import { FORMAT_BY_ID } from '../lib/formats'
 import type { EncodableFormat } from '../lib/formats'
 import { DEFAULT_SETTINGS, mergeSettings } from '../lib/settings'
 import type { Preset, Settings } from '../lib/settings'
-import { runBatch } from './batch'
+import { chooseThreading, runBatch } from './batch'
 import { commonRoot } from './intake'
 import type { IntakeFile } from './intake'
 import { WarmWorkerPool } from './pool'
@@ -296,6 +296,7 @@ export const useStore = create<State>()(
         }
 
         let cancelled = false
+        const usedMt = chooseThreading(settings, items.length, pool.limit).mtThreads > 1
         try {
           const batch = runBatch(
             items.map((i) => ({ relPath: i.relPath, name: i.file.name, file: i.file })),
@@ -340,7 +341,7 @@ export const useStore = create<State>()(
         } finally {
           activePool = null
           cancelHook = null
-          warmPool.release(get().settings.workers)
+          warmPool.release(get().settings.workers, usedMt)
         }
 
         let notice: string | null = null

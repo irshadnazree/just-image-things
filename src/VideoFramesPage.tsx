@@ -143,6 +143,7 @@ export default function VideoFramesPage() {
   const framesRef = useRef<Array<FrameRecord>>([])
   const exportingRef = useRef(false)
   const metaRef = useRef<VideoMetadata | null>(null)
+  const latestOpenRef = useRef<Promise<VideoMetadata> | null>(null)
   const openPromiseRef = useRef<Promise<VideoMetadata> | null>(null)
 
   const [meta, setMeta] = useState<VideoMetadata | null>(null)
@@ -357,6 +358,9 @@ export default function VideoFramesPage() {
           const owned = new Set(runFrames.map((f) => f.thumbUrl))
           activeUrlsRef.current = activeUrlsRef.current.filter((url) => !owned.has(url))
           storeExtraction(cacheKey, { frames: runFrames, ms: result.ms, truncated: result.truncated })
+          if (!result.truncated && opts.maxFrames !== undefined && opts.maxFrames !== DEFAULT_MAX_FRAMES) {
+            setDisplayedKey(resolveExtraction({ ...opts, maxFrames: undefined }, videoMeta.duration).key)
+          }
         }
         return { kind: 'done', frames: runFrames, truncated: result.truncated, cancelled: result.cancelled, meta: latestMeta }
       } catch (error_) {
@@ -432,6 +436,7 @@ export default function VideoFramesPage() {
   const trackOpen = useCallback(
     (file: File): Promise<VideoMetadata> => {
       const promise = openVideoFile(file)
+      latestOpenRef.current = promise
       openPromiseRef.current = promise
       const settle = () => {
         if (openPromiseRef.current === promise) { openPromiseRef.current = null }
@@ -458,27 +463,31 @@ export default function VideoFramesPage() {
           try {
             await pending
           } catch (error_) {
-            if (openPromiseRef.current === pending && !isAbortError(error_)) { throw error_ }
+            if (latestOpenRef.current === pending && !isAbortError(error_)) { throw error_ }
           }
-          if (openPromiseRef.current === pending) { break }
-          pending = openPromiseRef.current
+          const next = openPromiseRef.current
+          if (!next || next === pending) { break }
+          pending = next
         }
         return metaRef.current
       },
       exportDefaults: () => ({ format: exportFormat, quality: exportQuality }),
       async extract(videoMeta, settings) {
-        const endSec = settings.endTime ?? Math.round(videoMeta.duration * 100) / 100
+        if (exportingRef.current) { throw new Error('An export is already running on the page.') }
+        const range = clampTimeRange(settings.startTime, settings.endTime ?? videoMeta.duration, videoMeta.duration)
+        const startSecClamped = Math.round(range.start * 100) / 100
+        const endSecClamped = Math.round(range.end * 100) / 100
         setMode(settings.mode)
         setFps(settings.fps)
         setEveryN(settings.everyN)
-        setStartSec(settings.startTime)
-        setEndSec(endSec)
+        setStartSec(startSecClamped)
+        setEndSec(endSecClamped)
         const outcome = await runExtraction(videoMeta, {
           mode: settings.mode,
           fps: settings.fps,
           everyN: settings.everyN,
-          startSec: settings.startTime,
-          endSec,
+          startSec: range.start,
+          endSec: range.end,
           maxFrames: settings.maxFrames,
         })
         if (outcome.kind === 'superseded') { throw new Error('The extraction was replaced by another one started on the page.') }

@@ -67,6 +67,14 @@ export class WorkerPool {
     this.busy.clear()
   }
 
+  /** Terminate idle workers beyond `maxIdle` so an idle warm pool bounds its WASM memory footprint. */
+  trimIdle(maxIdle: number) {
+    const keep = Math.max(0, maxIdle)
+    while (this.idle.length > keep) {
+      this.idle.pop()?.terminate()
+    }
+  }
+
   dispose() {
     this.cancelAll()
     for (const w of this.idle) { w.terminate() }
@@ -138,10 +146,15 @@ export class WorkerPool {
 /** How long a warm pool may sit unused before its workers are terminated. */
 export const DEFAULT_IDLE_MS = 60_000
 
+/** Maximum idle workers kept alive between batches to bound resident WASM heaps. */
+export const DEFAULT_MAX_WARM_WORKERS = 4
+
 /** Options for {@link WarmWorkerPool}. */
 export interface WarmWorkerPoolOptions {
   /** Idle time in milliseconds before an unused pool is disposed. */
   idleMs?: number
+  /** Maximum idle workers kept warm between batches (excess idle workers are terminated on release). */
+  maxWarmWorkers?: number
   /** Worker factory passed to each {@link WorkerPool} (injectable for tests). */
   createWorker?: () => Worker
   /** Worker count used when the requested setting is `0` (auto). */
@@ -151,8 +164,8 @@ export interface WarmWorkerPoolOptions {
 /**
  * Keeps one {@link WorkerPool} alive between batches so its workers (and their compiled WASM
  * codecs) are reused. The pool is keyed by the requested `workers` setting (`0` means auto):
- * reusing it preserves any out-of-memory shrinkage, a different setting replaces it, and an
- * unused pool is disposed after `idleMs`.
+ * reusing it preserves any out-of-memory shrinkage, a different setting replaces it, excess idle
+ * workers are trimmed on release, and an unused pool is disposed after `idleMs`.
  */
 export class WarmWorkerPool {
   private pool: WorkerPool | null = null
@@ -160,11 +173,13 @@ export class WarmWorkerPool {
   private active = false
   private timer: ReturnType<typeof setTimeout> | null = null
   private readonly idleMs: number
+  private readonly maxWarmWorkers: number
   private readonly createWorker: () => Worker
   private readonly autoCount: () => number
 
   constructor(options: WarmWorkerPoolOptions = {}) {
     this.idleMs = options.idleMs ?? DEFAULT_IDLE_MS
+    this.maxWarmWorkers = options.maxWarmWorkers ?? DEFAULT_MAX_WARM_WORKERS
     this.createWorker = options.createWorker ?? createProcessorWorker
     this.autoCount = options.autoCount ?? autoWorkerCount
   }
@@ -187,18 +202,21 @@ export class WarmWorkerPool {
   }
 
   /**
-   * Hand the pool back when a batch ends. It is kept warm until the idle timeout, or disposed
-   * now when `currentRequestedWorkers` shows the setting changed while the batch ran.
+   * Hand the pool back when a batch ends. It is kept warm until the idle timeout (trimmed to
+   * `maxWarmWorkers`), or disposed immediately when `disposeNow` is set (e.g. after a
+   * multi-threaded WASM batch whose fixed pthread/rayon pools shouldn't linger) or when
+   * `currentRequestedWorkers` shows the setting changed while the batch ran.
    */
-  release(currentRequestedWorkers?: number) {
+  release(currentRequestedWorkers?: number, disposeNow = false) {
     this.active = false
     const pool = this.pool
     if (!pool) { return }
     pool.onLimitChange = undefined
-    if (currentRequestedWorkers !== undefined && currentRequestedWorkers !== this.setting) {
+    if (disposeNow || (currentRequestedWorkers !== undefined && currentRequestedWorkers !== this.setting)) {
       this.dispose()
       return
     }
+    pool.trimIdle(this.maxWarmWorkers)
     this.clearTimer()
     this.timer = setTimeout(() => {
       this.timer = null

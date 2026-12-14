@@ -72,12 +72,19 @@ describe('registerWebMcpTools', () => {
     expect(ctx.registrations.every((r) => r.signal?.aborted)).toBe(true)
   })
 
-  it('also calls the legacy unregisterTool when it exists', () => {
-    const ctx = fakeContext({ legacy: true })
-    const cleanup = registerWebMcpTools([tool('a')], ctx.mc)
-    cleanup()
-    cleanup()
-    expect(ctx.unregistered).toEqual(['a'])
+  it('also calls the legacy unregisterTool when it exists', async () => {
+    const syncCtx = fakeContext({ legacy: true, result: () => undefined })
+    const syncCleanup = registerWebMcpTools([tool('a')], syncCtx.mc)
+    syncCleanup()
+    syncCleanup()
+    expect(syncCtx.unregistered).toEqual(['a'])
+
+    const rejectedCtx = fakeContext({ legacy: true, result: () => Promise.reject(new Error('duplicate')) })
+    const rejectedCleanup = registerWebMcpTools([tool('b')], rejectedCtx.mc)
+    await Promise.resolve()
+    rejectedCleanup()
+    await Promise.resolve()
+    expect(rejectedCtx.unregistered).toEqual([])
   })
 
   it('hands the settled registrations to waitForToolsUntil', async () => {
@@ -141,8 +148,8 @@ describe('route-scoped WebMCP tools', () => {
     })
   })
 
-  it('swaps tools cleanly when navigating between routes', () => {
-    const ctx = fakeContext({ legacy: true })
+  it('swaps tools cleanly when navigating between routes', async () => {
+    const ctx = fakeContext({ legacy: true, result: () => undefined })
     const cleanupHome = syncWebMcpForRoute('/', ctx.mc)
     expect([...ctx.active]).toEqual(['convert_images', 'list_queued_images'])
 
@@ -160,6 +167,7 @@ describe('route-scoped WebMCP tools', () => {
     expect(ctx.active.size).toBe(0)
     cleanupMissing()
 
+    await Promise.resolve()
     expect(ctx.unregistered).toEqual(['convert_images', 'list_queued_images', 'generate_test_image', 'extract_video_frames'])
   })
 
@@ -172,7 +180,9 @@ describe('route-scoped WebMCP tools', () => {
     expect(ctx.active.size).toBe(0)
   })
 
-  it('validates tool input before doing any work', async () => {
+  it('validates tool input before doing any work and returns object shape for list_queued_images', async () => {
+    const listTool = webMcpToolsForPath('/').find((t) => t.name === 'list_queued_images')
+    await expect(listTool?.execute({})).resolves.toEqual({ files: [] })
     const generate = webMcpToolsForPath('/generate')[0]
     await expect(generate.execute({ width: 0 })).rejects.toThrow(/between 1 and 8,192/)
     await expect(generate.execute({ format: 'original' })).rejects.toThrow(/cannot be generated/)
