@@ -1049,13 +1049,6 @@ fieldset:disabled {
 
 /* ---------- generator ---------- */
 
-.page-loading {
-  height: 100%;
-  display: grid;
-  place-items: center;
-  font-size: 14px;
-}
-
 .seed-row {
   display: flex;
   align-items: center;
