@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { FORMAT_BY_ID } from '../lib/formats'
 import type { EncodableFormat } from '../lib/formats'
 import { DEFAULT_SETTINGS, mergeSettings } from '../lib/settings'
 import type { Preset, Settings } from '../lib/settings'
@@ -7,7 +8,8 @@ import { runBatch } from './batch'
 import { commonRoot } from './intake'
 import type { IntakeFile } from './intake'
 import { WorkerPool, autoWorkerCount } from './pool'
-import { FilesSink, FolderSink, ZipSink, ensureWritable, pickOutputFolder, supportsFolderOutput } from './sinks'
+import { encodeInline } from './agent-io'
+import { FilesSink, FolderSink, MemorySink, ZipSink, ensureWritable, pickOutputFolder, supportsFolderOutput } from './sinks'
 import type { Sink } from './sinks'
 
 export type ItemStatus = 'idle' | 'queued' | 'processing' | 'done' | 'skipped' | 'error'
@@ -29,8 +31,8 @@ export interface Item {
 export interface RunReport {
   ok: boolean
   cancelled: boolean
-  /** Where the results went: individual downloads, a downloaded zip, or a picked folder. */
-  saved: { to: 'downloads' | 'zip' | 'folder'; name?: string }
+  /** Where the results went: individual downloads, a downloaded zip, a picked folder, or nowhere (`save: "none"`, returned inline). */
+  saved: { to: 'downloads' | 'zip' | 'folder' | 'none'; name?: string }
   total: number
   failed: number
   bytesIn: number
@@ -46,6 +48,10 @@ export interface RunReport {
     size?: number
     keptOriginal?: boolean
     error?: string
+    /** With `save: "none"`: the output's MIME type and its bytes as a `data:` URL (≤256 KB) or a `blob:` URL. */
+    mime?: string
+    dataUrl?: string
+    blobUrl?: string
   }>
 }
 
@@ -99,9 +105,10 @@ interface State {
   useLinkSettings: (settings: Settings) => void
   /**
    * Run the batch. With `save`, scripted callers skip the folder and save pickers:
-   * `files` downloads each image, `zip` downloads one archive.
+   * `files` downloads each image, `zip` downloads one archive, `none` keeps outputs in
+   * memory and returns them inline in the report.
    */
-  start: (opts?: { save?: 'files' | 'zip' }) => Promise<RunReport | null>
+  start: (opts?: { save?: 'files' | 'zip' | 'none' }) => Promise<RunReport | null>
   setSettingsOpen: (open: boolean) => void
   cancel: () => void
 }
@@ -226,10 +233,13 @@ export const useStore = create<State>()(
         const settings = structuredClone(state.settings)
         const items = state.items
 
+        const memory = opts.save === 'none' ? new MemorySink() : null
         // WARNING: pickers need the click's user activation, so they must run before anything else is awaited.
         let sink: Sink
         try {
-          if (opts.save === 'files') {
+          if (memory) {
+            sink = memory
+          } else if (opts.save === 'files') {
             sink = new FilesSink()
           } else if (opts.save === 'zip') {
             sink = await ZipSink.create(zipName(items), false)
@@ -343,7 +353,14 @@ export const useStore = create<State>()(
         set({ running: false, stats: { ...stats }, notice })
 
         const finished = get().items
-        return {
+        const inline = (item: Item) => {
+          if (!memory || item.status !== 'done' || !item.outPath) { return {} }
+          const data = memory.get(item.outPath)
+          if (!data) { return {} }
+          const mime = item.outFormat ? FORMAT_BY_ID[item.outFormat].mime : 'application/octet-stream'
+          return { mime, ...encodeInline(data, mime) }
+        }
+        const report: RunReport = {
           ok: !cancelled && stats.failed === 0,
           cancelled,
           saved:
@@ -351,7 +368,9 @@ export const useStore = create<State>()(
               ? { to: 'zip', name: zipName(items) }
               : sink.kind === 'folder'
                 ? { to: 'folder', name: get().outputFolder?.name }
-                : { to: 'downloads' },
+                : sink.kind === 'none'
+                  ? { to: 'none' }
+                  : { to: 'downloads' },
           total: stats.total,
           failed: stats.failed,
           bytesIn: stats.bytesIn,
@@ -367,8 +386,11 @@ export const useStore = create<State>()(
             size: i.outSize,
             keptOriginal: i.kept || undefined,
             error: i.error,
+            ...inline(i),
           })),
         }
+        memory?.abort()
+        return report
       },
 
       cancel() {

@@ -27,6 +27,8 @@ import {
   triggerDownload,
 } from './app/sinks'
 import type { Sink } from './app/sinks'
+import { AGENT_VIDEO_INPUT_ID, registerVideoAgentHost } from './app/video-agent-bridge'
+import type { VideoAgentHost } from './app/video-agent-bridge'
 import { VideoFrameEngine, copyPngToClipboard } from './app/video-engine'
 import { INTEGER_FORMAT } from './app/number-field'
 import { FrameGrid } from './components/FrameGrid'
@@ -83,7 +85,19 @@ const TIME_FORMAT: Intl.NumberFormatOptions = { useGrouping: false, maximumFract
 const MAX_CACHED_EXTRACTIONS = 8
 const MAX_CACHED_FRAMES = DEFAULT_MAX_FRAMES * 3
 
-type ExtractionSettings = { mode: SamplingMode; fps: number; everyN: number; startSec: number; endSec: number }
+type ExtractionSettings = {
+  mode: SamplingMode
+  fps: number
+  everyN: number
+  startSec: number
+  endSec: number
+  maxFrames?: number
+}
+
+type ExtractionOutcome =
+  | { kind: 'done'; frames: Array<FrameRecord>; truncated: boolean; cancelled: boolean; meta: VideoMetadata }
+  | { kind: 'superseded' }
+  | { kind: 'error'; error: unknown }
 
 type CachedExtraction = {
   frames: Array<FrameRecord>
@@ -99,7 +113,8 @@ function resolveExtraction(
   const range = clampTimeRange(opts.startSec, endSec, duration)
   const thumbMaxWidth = typeof window !== 'undefined' && window.devicePixelRatio > 1 ? 480 : 360
   const param = opts.mode === 'fps' ? opts.fps : opts.mode === 'every-n' ? opts.everyN : ''
-  const key = [opts.mode, param, range.start.toFixed(3), range.end.toFixed(3), thumbMaxWidth].join('|')
+  const maxFrames = opts.maxFrames ?? DEFAULT_MAX_FRAMES
+  const key = [opts.mode, param, range.start.toFixed(3), range.end.toFixed(3), thumbMaxWidth, maxFrames].join('|')
   return { range, thumbMaxWidth, key }
 }
 
@@ -127,6 +142,8 @@ export default function VideoFramesPage() {
   const anchorIndexRef = useRef<number | null>(null)
   const framesRef = useRef<Array<FrameRecord>>([])
   const exportingRef = useRef(false)
+  const metaRef = useRef<VideoMetadata | null>(null)
+  const openPromiseRef = useRef<Promise<VideoMetadata> | null>(null)
 
   const [meta, setMeta] = useState<VideoMetadata | null>(null)
   const [frames, setFrames] = useState<Array<FrameRecord>>([])
@@ -177,6 +194,10 @@ export default function VideoFramesPage() {
   useEffect(() => {
     exportingRef.current = exporting
   }, [exporting])
+
+  useEffect(() => {
+    metaRef.current = meta
+  }, [meta])
 
   const scheduleRevokeActiveUrls = useCallback(() => {
     if (activeUrlsRef.current.length === 0) { return }
@@ -255,7 +276,7 @@ export default function VideoFramesPage() {
   }, [engine, hasMeta])
 
   const runExtraction = useCallback(
-    async (videoMeta: VideoMetadata, opts: ExtractionSettings) => {
+    async (videoMeta: VideoMetadata, opts: ExtractionSettings): Promise<ExtractionOutcome> => {
       const runId = ++extractRunRef.current
       scheduleRevokeActiveUrls()
       setFrames([])
@@ -280,10 +301,11 @@ export default function VideoFramesPage() {
         setExtracting(false)
         setExtractMs(cached.ms)
         setTruncated(cached.truncated)
-        return
+        return { kind: 'done', frames: cached.frames, truncated: cached.truncated, cancelled: false, meta: videoMeta }
       }
 
       const runFrames: Array<FrameRecord> = []
+      let latestMeta = videoMeta
       try {
         const result = await engine.extract(
           {
@@ -293,7 +315,7 @@ export default function VideoFramesPage() {
             startTime: range.start,
             endTime: range.end,
             thumbMaxWidth,
-            maxFrames: DEFAULT_MAX_FRAMES,
+            maxFrames: opts.maxFrames ?? DEFAULT_MAX_FRAMES,
           },
           {
             onBatch: (batch) => {
@@ -319,12 +341,14 @@ export default function VideoFramesPage() {
             },
             onEngineFallback: (fallbackMeta) => {
               if (runId !== extractRunRef.current) { return }
+              latestMeta = fallbackMeta
+              metaRef.current = fallbackMeta
               setMeta(fallbackMeta)
               setNotice('WebCodecs failed on this codec — switched automatically to browser video decoder.')
             },
           },
         )
-        if (runId !== extractRunRef.current) { return }
+        if (runId !== extractRunRef.current) { return { kind: 'superseded' } }
         setExtracting(false)
         setExtractMs(result.ms)
         setTruncated(result.truncated)
@@ -334,30 +358,32 @@ export default function VideoFramesPage() {
           activeUrlsRef.current = activeUrlsRef.current.filter((url) => !owned.has(url))
           storeExtraction(cacheKey, { frames: runFrames, ms: result.ms, truncated: result.truncated })
         }
+        return { kind: 'done', frames: runFrames, truncated: result.truncated, cancelled: result.cancelled, meta: latestMeta }
       } catch (error_) {
-        if (runId !== extractRunRef.current) { return }
+        if (runId !== extractRunRef.current) { return { kind: 'superseded' } }
         setExtracting(false)
         if (!isAbortError(error_)) {
           setError(error_ instanceof Error ? error_.message : String(error_))
         }
+        return { kind: 'error', error: error_ }
       }
     },
     [engine, scheduleRevokeActiveUrls, storeExtraction],
   )
 
-  const loadVideoFile = useCallback(
-    async (file: File) => {
+  const openVideoFile = useCallback(
+    async (file: File): Promise<VideoMetadata> => {
       if (exportingRef.current) {
-        setNotice('Wait for the current export to finish before loading another video.')
-        return
+        const message = 'Wait for the current export to finish before loading another video.'
+        setNotice(message)
+        throw new Error(message)
       }
       if (!isVideoFile(file)) {
-        setError(
-          file.name.toLowerCase().endsWith('.avi')
-            ? `"${file.name}" uses the AVI container, which browsers and WebCodecs cannot decode.`
-            : `"${file.name}" does not look like a supported video file.`,
-        )
-        return
+        const message = file.name.toLowerCase().endsWith('.avi')
+          ? `"${file.name}" uses the AVI container, which browsers and WebCodecs cannot decode.`
+          : `"${file.name}" does not look like a supported video file.`
+        setError(message)
+        throw new Error(message)
       }
       const openId = ++openRunRef.current
       extractRunRef.current += 1
@@ -381,22 +407,126 @@ export default function VideoFramesPage() {
 
       try {
         const videoMeta = await engine.open(file)
-        if (openId !== openRunRef.current) { return }
+        if (openId !== openRunRef.current) { throw new DOMException('Video open superseded.', 'AbortError') }
+        metaRef.current = videoMeta
         setMeta(videoMeta)
         setStartSec(0)
         setEndSec(Math.round(videoMeta.duration * 100) / 100)
         setOpening(false)
+        return videoMeta
       } catch (error_) {
-        if (openId !== openRunRef.current) { return }
-        setOpening(false)
-        if (!isAbortError(error_)) {
-          setMeta(null)
-          setError(error_ instanceof Error ? error_.message : String(error_))
+        if (openId === openRunRef.current) {
+          setOpening(false)
+          if (!isAbortError(error_)) {
+            metaRef.current = null
+            setMeta(null)
+            setError(error_ instanceof Error ? error_.message : String(error_))
+          }
         }
+        throw error_
       }
     },
     [clearExtractionCache, engine, scheduleRevokeActiveUrls],
   )
+
+  const trackOpen = useCallback(
+    (file: File): Promise<VideoMetadata> => {
+      const promise = openVideoFile(file)
+      openPromiseRef.current = promise
+      const settle = () => {
+        if (openPromiseRef.current === promise) { openPromiseRef.current = null }
+      }
+      promise.then(settle, settle)
+      return promise
+    },
+    [openVideoFile],
+  )
+
+  const loadVideoFile = useCallback(
+    (file: File) => {
+      void trackOpen(file)
+    },
+    [trackOpen],
+  )
+
+  useEffect(() => {
+    const host: VideoAgentHost = {
+      open: trackOpen,
+      async current() {
+        let pending = openPromiseRef.current
+        while (pending) {
+          try {
+            await pending
+          } catch (error_) {
+            if (openPromiseRef.current === pending && !isAbortError(error_)) { throw error_ }
+          }
+          if (openPromiseRef.current === pending) { break }
+          pending = openPromiseRef.current
+        }
+        return metaRef.current
+      },
+      exportDefaults: () => ({ format: exportFormat, quality: exportQuality }),
+      async extract(videoMeta, settings) {
+        const endSec = settings.endTime ?? Math.round(videoMeta.duration * 100) / 100
+        setMode(settings.mode)
+        setFps(settings.fps)
+        setEveryN(settings.everyN)
+        setStartSec(settings.startTime)
+        setEndSec(endSec)
+        const outcome = await runExtraction(videoMeta, {
+          mode: settings.mode,
+          fps: settings.fps,
+          everyN: settings.everyN,
+          startSec: settings.startTime,
+          endSec,
+          maxFrames: settings.maxFrames,
+        })
+        if (outcome.kind === 'superseded') { throw new Error('The extraction was replaced by another one started on the page.') }
+        if (outcome.kind === 'error') { throw outcome.error }
+        return {
+          frames: outcome.frames.map((f) => ({
+            index: f.index,
+            frameNumber: f.frameNumber,
+            numbering: f.numbering,
+            timestamp: f.timestamp,
+            sourceTimestamp: f.sourceTimestamp,
+          })),
+          truncated: outcome.truncated,
+          cancelled: outcome.cancelled,
+          meta: outcome.meta,
+        }
+      },
+      cancelExtraction: () => engine.cancelExtraction(),
+      async exportFrames(items, format, quality, onFrame) {
+        if (exportingRef.current) { throw new Error('An export is already running on the page.') }
+        exportingRef.current = true
+        setExportFormat(format)
+        setExportQuality(quality)
+        setExporting(true)
+        setExportProgress({ done: 0, total: items.length })
+        setNotice(null)
+        let done = 0
+        try {
+          const result = await engine.exportFrames(items, format, quality, async (frame) => {
+            await onFrame(frame)
+            done += 1
+            setExportProgress({ done, total: items.length })
+          })
+          setNotice(
+            result.cancelled
+              ? `Export cancelled after ${done} of ${items.length} frames.`
+              : `Exported ${done} ${done === 1 ? 'frame' : 'frames'} as ${FRAME_EXPORT_FORMATS[format].label} in ${formatDuration(result.ms)}.`,
+          )
+          return result
+        } finally {
+          exportingRef.current = false
+          setExporting(false)
+        }
+      },
+      cancelExport: () => engine.cancelExport(),
+    }
+    return registerVideoAgentHost(host)
+  }, [engine, exportFormat, exportQuality, runExtraction, trackOpen])
 
   useEffect(() => {
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files')
@@ -424,7 +554,7 @@ export default function VideoFramesPage() {
       setDragActive(false)
       if (exportingRef.current) { return }
       const dropped = e.dataTransfer?.files?.[0]
-      if (dropped) { void loadVideoFile(dropped) }
+      if (dropped) { loadVideoFile(dropped) }
     }
     window.addEventListener('dragenter', enter)
     window.addEventListener('dragover', over)
@@ -1024,12 +1154,13 @@ export default function VideoFramesPage() {
       <div className={setupStage ? 'app app--single' : 'app'}>
         <input
           ref={fileInputRef}
+          id={AGENT_VIDEO_INPUT_ID}
           type="file"
           accept={VIDEO_ACCEPT_ATTR}
           hidden
           onChange={(e) => {
             const picked = e.target.files?.[0]
-            if (picked) { void loadVideoFile(picked) }
+            if (picked) { loadVideoFile(picked) }
             e.target.value = ''
           }}
         />

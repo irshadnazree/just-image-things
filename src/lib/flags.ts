@@ -69,6 +69,14 @@ const FORMAT_ALIASES: Record<string, EncodableFormat | 'original'> = {
   keep: 'original',
 }
 
+/** Resolve a format name or alias (`jpg`, `tif`, `jpegxl`, `keep`…) to its canonical id, or null if unknown. */
+export function parseFormatName(name: string): EncodableFormat | 'original' | null {
+  return Object.hasOwn(FORMAT_ALIASES, name.toLowerCase()) ? FORMAT_ALIASES[name.toLowerCase()] : null
+}
+
+/** Every format name and alias the flags accept. */
+export const FORMAT_NAMES: ReadonlyArray<string> = Object.keys(FORMAT_ALIASES)
+
 const LOSSY = ['jpeg', 'webp', 'avif', 'jxl'] as const
 const LOSSLESS_TOGGLE = ['webp', 'avif', 'jxl'] as const
 const EFFORT_FORMATS = ['png', 'webp', 'avif', 'jxl'] as const

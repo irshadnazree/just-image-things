@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AsyncQueue, ZipSink } from '../sinks'
+import { AsyncQueue, MemorySink, ZipSink } from '../sinks'
 
 describe('AsyncQueue and ZipSink backpressure failure propagation', () => {
   it('rejects blocked and subsequent pushes when AsyncQueue fails', async () => {
@@ -70,5 +70,32 @@ describe('AsyncQueue and ZipSink backpressure failure propagation', () => {
 
     expect(caught).toBeInstanceOf(Error)
     expect((caught as Error).message).toContain('Quota exceeded')
+  })
+})
+
+describe('MemorySink', () => {
+  it('collects outputs in memory without downloading', async () => {
+    const sink = new MemorySink()
+    expect(sink.kind).toBe('none')
+    const a = new Uint8Array([1, 2, 3]).buffer
+    const b = new Uint8Array([4]).buffer
+    await expect(sink.write('dir/a.webp', a)).resolves.toEqual({ path: 'dir/a.webp', skipped: false })
+    await sink.write('b.webp', b)
+    await sink.finish()
+    expect(sink.size).toBe(2)
+    expect(sink.get('dir/a.webp')).toBe(a)
+    expect(sink.get('missing.webp')).toBeUndefined()
+    expect(sink.entries()).toEqual([
+      { path: 'dir/a.webp', data: a },
+      { path: 'b.webp', data: b },
+    ])
+  })
+
+  it('drops everything on abort', async () => {
+    const sink = new MemorySink()
+    await sink.write('a.png', new ArrayBuffer(4))
+    sink.abort()
+    expect(sink.size).toBe(0)
+    expect(sink.entries()).toEqual([])
   })
 })

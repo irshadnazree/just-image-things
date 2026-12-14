@@ -4,7 +4,7 @@ import type { ConflictPolicy } from '../lib/settings'
 export type WriteOutcome = { path: string; skipped: boolean }
 
 export interface Sink {
-  readonly kind: 'folder' | 'zip' | 'files' | 'agent'
+  readonly kind: 'folder' | 'zip' | 'files' | 'agent' | 'none'
   write(path: string, data: ArrayBuffer): Promise<WriteOutcome>
   finish(): Promise<void>
   abort(): void
@@ -295,4 +295,35 @@ export class FilesSink implements Sink {
   }
 
   abort() {}
+}
+
+/** Keeps outputs in memory instead of saving them, for scripted runs that read results inline (`save: "none"`). */
+export class MemorySink implements Sink {
+  readonly kind = 'none'
+  private outputs = new Map<string, ArrayBuffer>()
+
+  async write(path: string, data: ArrayBuffer): Promise<WriteOutcome> {
+    this.outputs.set(path, data)
+    return { path, skipped: false }
+  }
+
+  /** The bytes written at `path`, if any. */
+  get(path: string): ArrayBuffer | undefined {
+    return this.outputs.get(path)
+  }
+
+  /** Every output written so far, in write order. */
+  entries(): Array<{ path: string; data: ArrayBuffer }> {
+    return [...this.outputs].map(([path, data]) => ({ path, data }))
+  }
+
+  get size(): number {
+    return this.outputs.size
+  }
+
+  async finish() {}
+
+  abort() {
+    this.outputs.clear()
+  }
 }

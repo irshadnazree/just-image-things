@@ -21,13 +21,15 @@ Source code & repository agent guide: https://github.com/irshadnazree/just-image
 Do not click through settings controls. Pass settings in the URL or to `justImageThings.run()`, attach local files to `input#jit-files`, and run one call:
 
 1. Open `https://image.ruxera.com/?f=webp&q=75&long-edge=1600` (URL flags apply for this visit only; saved user preferences are untouched).
-2. Upload local file paths to `input#jit-files` using your browser tool's file-upload action.
+2. Upload local file paths to `input#jit-files` using your browser tool's file-upload action, or pass images inline: `await window.justImageThings.addImages(["data:image/png;base64,...", { data: "<base64>", name: "photo.png" }])` (data: URLs or raw base64; SVG data URLs work too).
 3. Evaluate `await window.justImageThings.run()` (or pass flags directly: `await window.justImageThings.run("-f webp -q 75 --long-edge 1600", { save: "zip" })`).
 4. Read the returned JSON `RunReport` (output paths, formats, dimensions, byte sizes, `keptOriginal`, errors) and collect the downloaded files from your browser tool's download folder.
 
-- Default download mode: individual file downloads for 10 or fewer files (`save: "files"`), or a single archive for more than 10 files (`save: "zip"`). Override with `run(flags, { save: "files" | "zip", clear: true })`.
-- Other page API methods: `justImageThings.configure(flags)`, `justImageThings.files()`, `justImageThings.settings()`, `justImageThings.clear()`, `justImageThings.help`.
-- WebMCP (`navigator.modelContext`): browsers supporting WebMCP automatically expose `convert_images` (`{ flags?, save? }`) and `list_queued_images` (`{}`).
+- Default download mode: individual file downloads for 10 or fewer files (`save: "files"`), or a single archive for more than 10 files (`save: "zip"`). Override with `run(flags, { save: "files" | "zip" | "none", clear: true, images: [...] })`.
+- `save: "none"` downloads nothing and returns each output inline in `files[]` as `{ mime, dataUrl }` (≤256 KB) or `{ mime, blobUrl }` (larger); `clear()` revokes those blob URLs.
+- Other page API methods: `justImageThings.addImages(images)`, `justImageThings.configure(flags)`, `justImageThings.files()`, `justImageThings.settings()`, `justImageThings.clear()`, `justImageThings.generate(opts)`, `justImageThings.extractVideoFrames(opts)`, `justImageThings.help`.
+- WebMCP (`document.modelContext`, falling back to the legacy `navigator.modelContext`): tools are registered per page. `/` exposes `convert_images` (`{ flags?, save?, images?, clear? }`) and `list_queued_images` (`{}`, read-only), `/generate` exposes `generate_test_image`, and `/video-frames` exposes `extract_video_frames`.
+- The site is cross-origin isolated (`Cross-Origin-Embedder-Policy: require-corp`), so fetching remote images from inside the page needs CORS/CORP headers on the remote server. Inline data: URLs and attached files always work.
 
 ## Use from the command line (no browser tool needed)
 
@@ -65,10 +67,12 @@ Open `https://image.ruxera.com/generate` to synthesize deterministic placeholder
 - Complexity (`0–100`: Flat, Gradient, Shapes, Detailed, Noise) and deterministic PRNG seed (`0–2147483647`).
 - Optional target file size (KB/MB) — binary searches quality and complexity (up to 14 attempts) to land within ±10%.
 - Encodes to all 10 output formats (`webp`, `avif`, `jpeg`, `png`, `jxl`, `gif`, `tiff`, `bmp`, `ico`, `qoi`).
+- Scripted (any page, no UI clicking): `await window.justImageThings.generate({ width: 1280, height: 720, complexity: 45, seed: 42, format: "webp", lossless: false, targetBytes: 512000, save: "file" | "none" })`, or the WebMCP tool `generate_test_image` on `/generate`. Returns a JSON report; `save: "none"` returns the image as a `dataUrl` (≤256 KB) or `blobUrl` instead of downloading it.
 
 ## Video frame extractor (`/video-frames`)
 
-Open `https://image.ruxera.com/video-frames` to extract frames from a video locally (UI only; not exposed to `window.justImageThings`, WebMCP, or the CLI):
+Open `https://image.ruxera.com/video-frames` to extract frames from a video locally (the headless CLI stays image-only):
 - Input: MP4/M4V, MOV, WebM, MKV, OGG/OGV, MPEG-TS (`.ts`, `.mts`, `.m2ts`), 3GP; decoded in a Web Worker with hardware-accelerated WebCodecs (`mediabunny`), falling back to a `<video>` element when needed. Codec support (H.264, HEVC, VP8, VP9, AV1) depends on the browser.
 - Sampling modes: All frames, Fixed FPS (`1–120`), Every Nth frame (`1–1000`), or Keyframes only, with an optional start/end time range in seconds (up to 5,000 frames per scan).
 - Export: full-resolution PNG, WebP, or JPEG (quality `10–100` for WebP/JPEG) — single frame, or batch selected/all frames as a streaming ZIP, a folder (File System Access, Chromium), or individual files. Copy any frame to the clipboard as PNG.
+- Scripted: attach a video to `input#jit-video-file` (or pass it inline as `video`), then `await window.justImageThings.extractVideoFrames({ mode: "fps", fps: 2, startTime: 0, endTime: 10, maxFrames: 100, format: "webp", quality: 90, save: "zip" | "files" | "none" })`, or use the WebMCP tool `extract_video_frames` on `/video-frames`. `mode` is `all` | `fps` | `every-n` | `keyframes`; `save` defaults to `"files"` for one frame and `"zip"` for more. Returns a JSON report with video metadata and one entry per frame.
