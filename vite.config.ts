@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => ({
               main: resolve(import.meta.dirname, 'index.html'),
               generate: resolve(import.meta.dirname, 'generate.html'),
               videoFrames: resolve(import.meta.dirname, 'video-frames.html'),
+              notFound: resolve(import.meta.dirname, '404.html'),
             },
           },
         },

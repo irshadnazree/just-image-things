@@ -17,7 +17,7 @@ const TOOLS: Array<{ to: Exclude<Route, '/'>; label: string }> = [
 ]
 
 /** The shared just image things header: wordmark home link, local-only badge, Convert link and Tools menu, Source and theme. */
-export function SiteHeader({ current, badgeTitle }: { current: Route; badgeTitle: string }) {
+export function SiteHeader({ current, badgeTitle }: { current?: Route; badgeTitle: string }) {
   const onToolPage = TOOLS.some((t) => t.to === current)
   return (
     <AppHeader

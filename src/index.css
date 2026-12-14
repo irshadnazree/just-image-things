@@ -97,6 +97,13 @@ code {
 }
 
 /* The header is AppHeader from just-things-ui; only its place in the grid is set here. */
+.app.app--single {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'top'
+    'main';
+}
+
 .topbar {
   grid-area: top;
 }

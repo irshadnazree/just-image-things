@@ -1,4 +1,4 @@
-import { isGeneratePath, isVideoFramesPath } from './router'
+import { isGeneratePath, isHomePath, isVideoFramesPath } from './router'
 
 const SITE_ORIGIN = 'https://image.ruxera.com'
 
@@ -7,6 +7,8 @@ export interface RouteSeo {
   description: string
   canonical: string
   ogDescription: string
+  /** Robots directive; defaults to the indexable value in the static HTML. */
+  robots?: string
 }
 
 export const HOME_SEO: RouteSeo = {
@@ -36,10 +38,21 @@ export const VIDEO_FRAMES_SEO: RouteSeo = {
     'Inspect every frame of a video locally in your browser using hardware-accelerated WebCodecs. Copy any frame or download selected frames at full resolution — nothing is uploaded.',
 }
 
+export const NOT_FOUND_SEO: RouteSeo = {
+  title: 'Page not found — just image things',
+  description: 'This page does not exist. Convert, compress, and resize images, generate test images, or extract video frames locally in your browser.',
+  canonical: `${SITE_ORIGIN}/`,
+  ogDescription: 'This page does not exist. Every just image things tool runs locally in your browser.',
+  robots: 'noindex, follow',
+}
+
+const INDEXABLE_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1'
+
 export function seoForPath(pathname: string): RouteSeo {
   if (isGeneratePath(pathname)) { return GENERATE_SEO }
   if (isVideoFramesPath(pathname)) { return VIDEO_FRAMES_SEO }
-  return HOME_SEO
+  if (isHomePath(pathname)) { return HOME_SEO }
+  return NOT_FOUND_SEO
 }
 
 function setMeta(selector: string, content: string) {
@@ -52,6 +65,7 @@ export function applyRouteSeo(pathname: string) {
   const seo = seoForPath(pathname)
   document.title = seo.title
   setMeta('meta[name="description"]', seo.description)
+  setMeta('meta[name="robots"]', seo.robots ?? INDEXABLE_ROBOTS)
   setMeta('meta[property="og:title"]', seo.title)
   setMeta('meta[property="og:description"]', seo.ogDescription)
   setMeta('meta[property="og:url"]', seo.canonical)

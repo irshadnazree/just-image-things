@@ -1,6 +1,11 @@
 import { useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 
+/** The converter home. `/index.html` is how static hosts and the agent CLI may address it. */
+export function isHomePath(pathname: string): boolean {
+  return pathname === '/' || pathname === '/index.html'
+}
+
 export function isGeneratePath(pathname: string): boolean {
   return /^\/generate\/?$/.test(pathname)
 }
