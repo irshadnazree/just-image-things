@@ -120,6 +120,7 @@ In browsers implementing the draft WebMCP API, the page registers tools on `docu
 | `/video-frames` | `extract_video_frames` | `false` | `{ video?: InlineImage, mode?, fps?, everyN?, startTime?, endTime?, maxFrames?, format?, quality?, save?: "zip" \| "files" \| "none" }` → `VideoFramesReport` (§7b) |
 
 - `InlineImage` is a data: URL string or `{ data: string, name?: string, mime?: string }` (`data` is a data: URL or raw base64).
+- Tools return the report as a plain JSON object (the shapes above), as the current `document.modelContext` draft specifies, rather than legacy MCP `{ content: [{ type: "text", text }] }` blocks.
 - Tools receive the agent's `AbortSignal`; cancelling a call cancels the conversion, generation or extraction.
 - The 404 page registers no tools.
 
