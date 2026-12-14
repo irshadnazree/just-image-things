@@ -7,7 +7,8 @@ import type { Preset, Settings } from '../lib/settings'
 import { runBatch } from './batch'
 import { commonRoot } from './intake'
 import type { IntakeFile } from './intake'
-import { WorkerPool, autoWorkerCount } from './pool'
+import { WarmWorkerPool } from './pool'
+import type { WorkerPool } from './pool'
 import { encodeInline } from './agent-io'
 import { FilesSink, FolderSink, MemorySink, ZipSink, ensureWritable, pickOutputFolder, supportsFolderOutput } from './sinks'
 import type { Sink } from './sinks'
@@ -115,6 +116,7 @@ interface State {
 
 let nextId = 1
 let activePool: WorkerPool | null = null
+const warmPool = new WarmWorkerPool()
 let activeSink: Sink | null = null
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -163,6 +165,7 @@ export const useStore = create<State>()(
       useLinkSettings(settings) {
         const saved = get().linkSettings?.saved ?? get().settings
         set({ settings, linkSettings: { saved } })
+        warmPool.onWorkersSettingChange(settings.workers)
       },
 
       setSettingsOpen(open) {
@@ -205,6 +208,7 @@ export const useStore = create<State>()(
         const next = structuredClone(get().settings)
         fn(next)
         set({ settings: next })
+        warmPool.onWorkersSettingChange(next.workers)
       },
 
       applyPreset(preset) {
@@ -261,7 +265,7 @@ export const useStore = create<State>()(
           return null
         }
 
-        const pool = new WorkerPool(settings.workers || autoWorkerCount())
+        const pool = warmPool.acquire(settings.workers)
         activePool = pool
         activeSink = sink
         const stats: RunStats = {
@@ -291,44 +295,53 @@ export const useStore = create<State>()(
           set({ stats: { ...stats } })
         }
 
-        const batch = runBatch(
-          items.map((i) => ({ relPath: i.relPath, name: i.file.name, file: i.file })),
-          settings,
-          pool,
-          sink,
-          {
-            onStart: (index) => patchItem(items[index].id, { status: 'processing' }),
-            onDone: (index, out) => {
-              const item = items[index]
-              stats.done += 1
-              stats.bytesIn += item.file.size
-              stats.bytesOut += out.skipped ? item.file.size : out.size
-              patchItem(item.id, {
-                status: out.skipped ? 'skipped' : 'done',
-                outSize: out.size,
-                outPath: out.path,
-                outFormat: out.format,
-                width: out.width,
-                height: out.height,
-                kept: out.kept,
-                error: out.skipped ? 'A file with this name already exists' : undefined,
-              })
-              pushStats()
+        let cancelled = false
+        try {
+          const batch = runBatch(
+            items.map((i) => ({ relPath: i.relPath, name: i.file.name, file: i.file })),
+            settings,
+            pool,
+            sink,
+            {
+              onStart: (index) => patchItem(items[index].id, { status: 'processing' }),
+              onDone: (index, out) => {
+                const item = items[index]
+                stats.done += 1
+                stats.bytesIn += item.file.size
+                stats.bytesOut += out.skipped ? item.file.size : out.size
+                patchItem(item.id, {
+                  status: out.skipped ? 'skipped' : 'done',
+                  outSize: out.size,
+                  outPath: out.path,
+                  outFormat: out.format,
+                  width: out.width,
+                  height: out.height,
+                  kept: out.kept,
+                  error: out.skipped ? 'A file with this name already exists' : undefined,
+                })
+                pushStats()
+              },
+              onError: (index, message) => {
+                stats.failed += 1
+                patchItem(items[index].id, { status: 'error', error: message })
+                pushStats()
+              },
+              onCancelled: (index) => patchItem(items[index].id, { status: 'idle' }),
             },
-            onError: (index, message) => {
-              stats.failed += 1
-              patchItem(items[index].id, { status: 'error', error: message })
-              pushStats()
-            },
-            onCancelled: (index) => patchItem(items[index].id, { status: 'idle' }),
-          },
-        )
-        cancelHook = batch.cancel
-
-        const { cancelled } = await batch.done
-        pool.dispose()
-        activePool = null
-        cancelHook = null
+          )
+          cancelHook = batch.cancel
+          cancelled = (await batch.done).cancelled
+        } catch (error) {
+          activeSink = null
+          sink.abort()
+          flushPatches()
+          set({ running: false })
+          throw error
+        } finally {
+          activePool = null
+          cancelHook = null
+          warmPool.release(get().settings.workers)
+        }
 
         let notice: string | null = null
         if (cancelled) {

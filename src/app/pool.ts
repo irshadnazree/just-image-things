@@ -35,11 +35,18 @@ export class WorkerPool {
   private idle: Array<Worker> = []
   private busy = new Map<Worker, Job>()
   private queue: Array<Job> = []
+  private readonly createWorker: () => Worker
   limit: number
   onLimitChange?: (limit: number) => void
 
-  constructor(limit: number) {
+  constructor(limit: number, createWorker: () => Worker = createProcessorWorker) {
     this.limit = Math.max(1, limit)
+    this.createWorker = createWorker
+  }
+
+  /** Workers currently alive (idle plus busy). */
+  get size(): number {
+    return this.idle.length + this.busy.size
   }
 
   run(msg: ProcessRequest): Promise<ProcessResult> {
@@ -77,7 +84,7 @@ export class WorkerPool {
   }
 
   private spawn(): Worker {
-    const worker = createProcessorWorker()
+    const worker = this.createWorker()
     worker.onmessage = (e: MessageEvent<WorkerResponse>) => this.handleMessage(worker, e.data)
     worker.onerror = (e) => {
       e.preventDefault()
@@ -125,5 +132,98 @@ export class WorkerPool {
       }
     }
     this.pump()
+  }
+}
+
+/** How long a warm pool may sit unused before its workers are terminated. */
+export const DEFAULT_IDLE_MS = 60_000
+
+/** Options for {@link WarmWorkerPool}. */
+export interface WarmWorkerPoolOptions {
+  /** Idle time in milliseconds before an unused pool is disposed. */
+  idleMs?: number
+  /** Worker factory passed to each {@link WorkerPool} (injectable for tests). */
+  createWorker?: () => Worker
+  /** Worker count used when the requested setting is `0` (auto). */
+  autoCount?: () => number
+}
+
+/**
+ * Keeps one {@link WorkerPool} alive between batches so its workers (and their compiled WASM
+ * codecs) are reused. The pool is keyed by the requested `workers` setting (`0` means auto):
+ * reusing it preserves any out-of-memory shrinkage, a different setting replaces it, and an
+ * unused pool is disposed after `idleMs`.
+ */
+export class WarmWorkerPool {
+  private pool: WorkerPool | null = null
+  private setting = 0
+  private active = false
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private readonly idleMs: number
+  private readonly createWorker: () => Worker
+  private readonly autoCount: () => number
+
+  constructor(options: WarmWorkerPoolOptions = {}) {
+    this.idleMs = options.idleMs ?? DEFAULT_IDLE_MS
+    this.createWorker = options.createWorker ?? createProcessorWorker
+    this.autoCount = options.autoCount ?? autoWorkerCount
+  }
+
+  /** The pool currently held, warm or in use. */
+  get current(): WorkerPool | null {
+    return this.pool
+  }
+
+  /** Take the pool for a batch, reusing the warm one when `requestedWorkers` matches it. */
+  acquire(requestedWorkers: number): WorkerPool {
+    this.clearTimer()
+    if (!this.pool || this.setting !== requestedWorkers) {
+      this.pool?.dispose()
+      this.pool = new WorkerPool(requestedWorkers || this.autoCount(), this.createWorker)
+      this.setting = requestedWorkers
+    }
+    this.active = true
+    return this.pool
+  }
+
+  /**
+   * Hand the pool back when a batch ends. It is kept warm until the idle timeout, or disposed
+   * now when `currentRequestedWorkers` shows the setting changed while the batch ran.
+   */
+  release(currentRequestedWorkers?: number) {
+    this.active = false
+    const pool = this.pool
+    if (!pool) { return }
+    pool.onLimitChange = undefined
+    if (currentRequestedWorkers !== undefined && currentRequestedWorkers !== this.setting) {
+      this.dispose()
+      return
+    }
+    this.clearTimer()
+    this.timer = setTimeout(() => {
+      this.timer = null
+      if (!this.active) { this.dispose() }
+    }, this.idleMs)
+  }
+
+  /** Drop an idle pool built for a different `workers` setting; a running batch keeps its pool until release. */
+  onWorkersSettingChange(nextWorkers: number) {
+    if (this.active || !this.pool || nextWorkers === this.setting) { return }
+    this.dispose()
+  }
+
+  /** Terminate the pool's workers now and forget it. */
+  dispose() {
+    this.clearTimer()
+    this.pool?.dispose()
+    this.pool = null
+    this.active = false
+  }
+
+  private clearTimer() {
+    if (this.timer !== null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
   }
 }
