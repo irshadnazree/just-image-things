@@ -11,6 +11,7 @@ import {
   Slider,
   Spinner,
   Surface,
+  Switch,
   Tag,
 } from '@irshadnazree/just-things-ui'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -131,6 +132,7 @@ export default function VideoFramesPage() {
   const [destination, setDestination] = useState<ExportDestination>('zip')
   const [folderHandle, setFolderHandle] = useState<FileSystemDirectoryHandle | null>(null)
 
+  const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(() => new Set())
   const [inspectIndex, setInspectIndex] = useState<number | null>(null)
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null)
@@ -375,6 +377,7 @@ export default function VideoFramesPage() {
         const currentFrames = framesRef.current
         if (currentFrames.length === 0) { return }
         e.preventDefault()
+        setSelectMode(true)
         setSelected(new Set(currentFrames.map((f) => f.index)))
       } else if (e.key === 'Escape') {
         setSelected((prev) => (prev.size > 0 ? new Set() : prev))
@@ -464,6 +467,14 @@ export default function VideoFramesPage() {
   const handleClearSelection = () => {
     setSelected(new Set())
     anchorIndexRef.current = null
+  }
+
+  const handleSelectModeChange = (next: boolean) => {
+    setSelectMode(next)
+    if (!next) {
+      setSelected(new Set())
+      anchorIndexRef.current = null
+    }
   }
 
   const handleInvertSelection = () => {
@@ -1046,15 +1057,18 @@ export default function VideoFramesPage() {
                 {extracting && <Spinner label="Extracting frames" />}
                 <span className="spacer" />
                 <div className="video-toolbar-controls">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={frames.length === 0 || selected.size === frames.length}
-                    onClick={handleSelectAll}
-                  >
-                    Select all
-                  </Button>
-                  {selected.size > 0 && (
+                  <Switch label="Select" checked={selectMode} onCheckedChange={handleSelectModeChange} />
+                  {selectMode && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={frames.length === 0 || selected.size === frames.length}
+                      onClick={handleSelectAll}
+                    >
+                      Select all
+                    </Button>
+                  )}
+                  {selectMode && selected.size > 0 && (
                     <>
                       <Button size="sm" variant="ghost" onClick={handleInvertSelection}>
                         Invert
@@ -1102,6 +1116,7 @@ export default function VideoFramesPage() {
                   frames={frames}
                   aspectRatio={meta.width / Math.max(1, meta.height)}
                   density={density}
+                  selectMode={selectMode}
                   selected={selected}
                   copiedIndex={copiedIndex}
                   busyCopyIndex={busyCopyIndex}
@@ -1117,10 +1132,21 @@ export default function VideoFramesPage() {
               )}
 
               <div className="preview-stats jt-num">
-                <span className="jt-muted for-pointer">
-                  Click to select · Shift+click for range · Double-click to inspect full resolution
-                </span>
-                <span className="jt-muted for-touch">Tap to select · Use icons to inspect, copy, or download</span>
+                {selectMode ? (
+                  <>
+                    <span className="jt-muted for-pointer">
+                      Click to select · Shift+click for range · Double-click to preview full resolution
+                    </span>
+                    <span className="jt-muted for-touch">Tap to select · Use icons to preview, copy, or download</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="jt-muted for-pointer">
+                      Click a frame to preview · Turn on Select to pick frames for download
+                    </span>
+                    <span className="jt-muted for-touch">Tap a frame to preview · Turn on Select to pick frames</span>
+                  </>
+                )}
                 <span className="spacer" />
                 <span>
                   Full export: <strong>{meta.width}×{meta.height}</strong> {formatInfo.label}
@@ -1155,6 +1181,7 @@ export default function VideoFramesPage() {
           frames={frames}
           activeIndex={inspectIndex}
           meta={meta}
+          selectMode={selectMode}
           selected={selected}
           copiedIndex={copiedIndex}
           busyCopyIndex={busyCopyIndex}

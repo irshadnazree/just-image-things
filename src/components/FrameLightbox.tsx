@@ -10,6 +10,8 @@ interface FrameLightboxProps {
   activeIndex: number
   meta: VideoMetadata
   selected: ReadonlySet<number>
+  /** Whether frames can be selected; the Select button and S shortcut only show in select mode. */
+  selectMode: boolean
   copiedIndex: number | null
   busyCopyIndex: number | null
   renderPreview: (sourceTimestamp: number, signal: AbortSignal) => Promise<Blob>
@@ -35,6 +37,7 @@ export function FrameLightbox({
   activeIndex,
   meta,
   selected,
+  selectMode,
   copiedIndex,
   busyCopyIndex,
   renderPreview,
@@ -83,7 +86,7 @@ export function FrameLightbox({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault()
         if (activeIndex < frames.length - 1) { onChangeIndex(activeIndex + 1) }
-      } else if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      } else if (selectMode && (e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault()
         onToggleSelect(frame.index)
       } else if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -96,7 +99,7 @@ export function FrameLightbox({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeIndex, frame, frames.length, onChangeIndex, onCopy, onDownload, onToggleSelect])
+  }, [activeIndex, frame, frames.length, onChangeIndex, onCopy, onDownload, onToggleSelect, selectMode])
 
   if (!frame) { return null }
 
@@ -133,13 +136,15 @@ export function FrameLightbox({
             {failed && <span className="note error-text">Full resolution unavailable — showing thumbnail</span>}
           </div>
           <div className="lightbox-actions">
-            <Button
-              size="sm"
-              variant={isSelected ? 'primary' : 'secondary'}
-              onClick={() => onToggleSelect(frame.index)}
-            >
-              {isSelected ? 'Selected' : 'Select'}
-            </Button>
+            {selectMode && (
+              <Button
+                size="sm"
+                variant={isSelected ? 'primary' : 'secondary'}
+                onClick={() => onToggleSelect(frame.index)}
+              >
+                {isSelected ? 'Selected' : 'Select'}
+              </Button>
+            )}
             <Button size="sm" variant="secondary" disabled={isCopying} onClick={() => onCopy(frame)}>
               {isCopied ? 'Copied' : isCopying ? 'Copying…' : 'Copy'}
             </Button>
@@ -193,7 +198,7 @@ export function FrameLightbox({
             {activeIndex + 1} / {frames.length}
           </span>
           <span className="for-pointer">
-            ←/→ step · S select · C copy · D download · Esc close
+            ←/→ step{selectMode ? ' · S select' : ''} · C copy · D download · Esc close
           </span>
         </div>
       </DialogContent>
