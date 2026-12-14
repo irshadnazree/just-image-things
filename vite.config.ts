@@ -38,7 +38,6 @@ export default defineConfig(({ mode }) => ({
       '@jsquash/jxl',
       '@jsquash/oxipng',
       '@jsquash/png',
-      '@jsquash/resize',
       '@jsquash/webp',
     ],
   },
