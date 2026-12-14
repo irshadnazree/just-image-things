@@ -107,9 +107,10 @@ interface State {
   /**
    * Run the batch. With `save`, scripted callers skip the folder and save pickers:
    * `files` downloads each image, `zip` downloads one archive, `none` keeps outputs in
-   * memory and returns them inline in the report.
+   * memory and returns them inline in the report. An aborted `signal` stops the run before it
+   * starts (e.g. while the zip sink is being created) and resolves `null`.
    */
-  start: (opts?: { save?: 'files' | 'zip' | 'none' }) => Promise<RunReport | null>
+  start: (opts?: { save?: 'files' | 'zip' | 'none'; signal?: AbortSignal }) => Promise<RunReport | null>
   setSettingsOpen: (open: boolean) => void
   cancel: () => void
 }
@@ -264,6 +265,10 @@ export const useStore = create<State>()(
         } catch {
           return null
         }
+        if (opts.signal?.aborted) {
+          sink.abort()
+          return null
+        }
 
         const pool = warmPool.acquire(settings.workers)
         activePool = pool
@@ -346,7 +351,7 @@ export const useStore = create<State>()(
 
         let notice: string | null = null
         if (cancelled) {
-          sink.abort()
+          if (!memory) { sink.abort() }
           notice = 'Cancelled.'
         } else {
           try {
@@ -410,7 +415,7 @@ export const useStore = create<State>()(
       cancel() {
         cancelHook?.()
         activePool?.cancelAll()
-        activeSink?.abort()
+        if (activeSink?.kind !== 'none') { activeSink?.abort() }
       },
     }),
     {

@@ -88,11 +88,10 @@ function files() {
   return useStore.getState().items.map((i) => ({ path: i.relPath, size: i.file.size, status: i.status }))
 }
 
-function addImages(images: InlineInput | Array<InlineInput>) {
+function decodeImages(images: InlineInput | Array<InlineInput>): Array<{ file: File; relPath: string }> {
   const list = Array.isArray(images) ? images : [images]
   if (!list.length) { throw new Error('No images given.') }
-  if (useStore.getState().running) { throw new Error('A run is already in progress') }
-  const decoded = list.map((image, i) => {
+  return list.map((image, i) => {
     let file: File
     try {
       file = inlineToFile(image, `image-${++inlineCount}`)
@@ -104,9 +103,17 @@ function addImages(images: InlineInput | Array<InlineInput>) {
     }
     return { file, relPath: file.name }
   })
+}
+
+function queueDecoded(decoded: Array<{ file: File; relPath: string }>) {
   const before = useStore.getState().items.length
   useStore.getState().addFiles(decoded)
   return { added: useStore.getState().items.length - before, files: files() }
+}
+
+export function addImages(images: InlineInput | Array<InlineInput>) {
+  if (useStore.getState().running) { throw new Error('A run is already in progress') }
+  return queueDecoded(decodeImages(images))
 }
 
 function cancelRun() {
@@ -117,14 +124,16 @@ function abortError(message: string): DOMException {
   return new DOMException(message, 'AbortError')
 }
 
-async function run(flags?: LooseFlags | string, opts: RunOptions = {}): Promise<RunReport> {
+export async function run(flags?: LooseFlags | string, opts: RunOptions = {}): Promise<RunReport> {
   if (opts.save !== undefined && !['files', 'zip', 'none'].includes(opts.save)) {
     throw new Error('save must be "files", "zip" or "none".')
   }
   if (opts.signal?.aborted) { throw abortError('Conversion cancelled.') }
   if (useStore.getState().running) { throw new Error('A run is already in progress') }
-  if (flags !== undefined) { configure(flags) }
-  if (opts.images !== undefined) { addImages(opts.images) }
+  const settings = flags === undefined ? null : settingsFrom(flagsFromInput(flags))
+  const decoded = opts.images === undefined ? null : decodeImages(opts.images)
+  if (settings) { useStore.getState().useLinkSettings(settings) }
+  if (decoded) { queueDecoded(decoded) }
   const store = useStore.getState()
   if (!store.items.length) {
     throw new Error(`No files queued. Set file paths on input#${AGENT_INPUT_ID}, call addImages(), or pass images.`)
@@ -133,10 +142,11 @@ async function run(flags?: LooseFlags | string, opts: RunOptions = {}): Promise<
   opts.signal?.addEventListener('abort', cancelRun, { once: true })
   let report: RunReport | null
   try {
-    report = await store.start({ save })
+    report = await store.start({ save, signal: opts.signal })
   } finally {
     opts.signal?.removeEventListener('abort', cancelRun)
   }
+  if (!report && opts.signal?.aborted) { throw abortError('Conversion cancelled.') }
   if (!report) { throw new Error('The run did not start') }
   if (opts.clear) { useStore.getState().clear() }
   return report
