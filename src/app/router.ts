@@ -5,8 +5,8 @@ export function isGeneratePath(pathname: string): boolean {
   return /^\/generate\/?$/.test(pathname)
 }
 
-export function isImagePreviewPath(pathname: string): boolean {
-  return /^\/image-preview\/?$/.test(pathname)
+export function isVideoFramesPath(pathname: string): boolean {
+  return /^\/video-frames\/?$/.test(pathname)
 }
 
 export function navigate(to: string) {

@@ -1,10 +1,10 @@
 import { Suspense, lazy, useEffect } from 'react'
 import App from './App.tsx'
-import { isGeneratePath, isImagePreviewPath, usePathname } from './app/router'
+import { isGeneratePath, isVideoFramesPath, usePathname } from './app/router'
 import { applyRouteSeo } from './app/seo'
 
 const GeneratePage = lazy(() => import('./GeneratePage.tsx'))
-const ImagePreviewPage = lazy(() => import('./ImagePreviewPage.tsx'))
+const VideoFramesPage = lazy(() => import('./VideoFramesPage.tsx'))
 
 export function Router() {
   const pathname = usePathname()
@@ -20,10 +20,10 @@ export function Router() {
       </Suspense>
     )
   }
-  if (isImagePreviewPath(pathname)) {
+  if (isVideoFramesPath(pathname)) {
     return (
       <Suspense fallback={<div className="page-loading jt-muted">Loading video frame parser…</div>}>
-        <ImagePreviewPage />
+        <VideoFramesPage />
       </Suspense>
     )
   }

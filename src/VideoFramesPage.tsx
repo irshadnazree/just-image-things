@@ -91,7 +91,7 @@ function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
 }
 
-export default function ImagePreviewPage() {
+export default function VideoFramesPage() {
   const engine = useMemo(() => new VideoFrameEngine(), [])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const activeUrlsRef = useRef<Array<string>>([])
@@ -781,7 +781,7 @@ export default function ImagePreviewPage() {
           }}
         />
 
-        <SiteHeader current="/image-preview" badgeTitle="Videos are decoded locally with WebCodecs in your browser" />
+        <SiteHeader current="/video-frames" badgeTitle="Videos are decoded locally with WebCodecs in your browser" />
 
         <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Frame settings" footer={runBar}>
         {meta && (

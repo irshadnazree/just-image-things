@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isImagePreviewPath } from '../../app/router'
-import { IMAGE_PREVIEW_SEO, seoForPath } from '../../app/seo'
+import { isVideoFramesPath } from '../../app/router'
+import { VIDEO_FRAMES_SEO, seoForPath } from '../../app/seo'
 import {
   clampTimeRange,
   computeSampleTimestamps,
@@ -102,10 +102,10 @@ describe('video-frames helpers', () => {
     expect(pngBytes).toBeGreaterThan(webpBytes)
   })
 
-  it('matches /image-preview route and SEO metadata', () => {
-    expect(isImagePreviewPath('/image-preview')).toBe(true)
-    expect(isImagePreviewPath('/image-preview/')).toBe(true)
-    expect(isImagePreviewPath('/generate')).toBe(false)
-    expect(seoForPath('/image-preview')).toEqual(IMAGE_PREVIEW_SEO)
+  it('matches /video-frames route and SEO metadata', () => {
+    expect(isVideoFramesPath('/video-frames')).toBe(true)
+    expect(isVideoFramesPath('/video-frames/')).toBe(true)
+    expect(isVideoFramesPath('/generate')).toBe(false)
+    expect(seoForPath('/video-frames')).toEqual(VIDEO_FRAMES_SEO)
   })
 })
