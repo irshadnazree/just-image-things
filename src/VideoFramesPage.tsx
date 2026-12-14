@@ -242,6 +242,18 @@ export default function VideoFramesPage() {
     [engine],
   )
 
+  const hasMeta = meta !== null
+  useEffect(() => {
+    if (hasMeta || typeof VideoDecoder === 'undefined') { return }
+    const run = () => engine.warmup()
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(run, { timeout: 250 })
+      return () => cancelIdleCallback(id)
+    }
+    const id = setTimeout(run, 50)
+    return () => clearTimeout(id)
+  }, [engine, hasMeta])
+
   const runExtraction = useCallback(
     async (videoMeta: VideoMetadata, opts: ExtractionSettings) => {
       const runId = ++extractRunRef.current

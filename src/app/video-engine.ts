@@ -557,6 +557,16 @@ export class VideoFrameEngine {
     this.ensureWorker().postMessage(msg)
   }
 
+  /**
+   * Spawns the decode worker ahead of the first `open()` so its module graph is
+   * fetched and evaluated while the page is idle. Idempotent; no-op while the
+   * `<video>` fallback is active.
+   */
+  warmup(): void {
+    if (this.fallback) { return }
+    this.ensureWorker()
+  }
+
   async open(file: File): Promise<VideoMetadata> {
     const gen = ++this.openGen
     this.currentFile = file
