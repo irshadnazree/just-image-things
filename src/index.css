@@ -476,6 +476,47 @@ fieldset:disabled {
   place-items: center;
   animation: rise var(--jt-duration-slow) var(--jt-ease-out) both;
 }
+.empty-surface--setup {
+  display: flex;
+  overflow-y: auto;
+}
+.video-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jt-space-4);
+  width: 100%;
+  max-width: 540px;
+  margin: auto;
+  padding: var(--jt-space-6) var(--jt-space-4);
+}
+.video-setup--opening {
+  align-items: center;
+  text-align: center;
+}
+.video-setup-poster {
+  position: relative;
+  width: 100%;
+  max-height: 260px;
+  overflow: hidden;
+  border-radius: var(--jt-radius-nest);
+  background: var(--jt-paper-2);
+}
+.video-setup-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.video-setup-title {
+  margin: 0;
+  font-size: var(--jt-text-lg);
+  font-weight: 600;
+}
+.video-setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--jt-space-2);
+}
 .empty-hint {
   margin: var(--jt-space-2) 0 0;
   font-size: var(--jt-text-md);
@@ -799,6 +840,9 @@ fieldset:disabled {
   font-size: 13.5px;
   line-height: 1.45;
   background: var(--jt-paper-2);
+}
+.stale-band:has(> button) {
+  align-items: center;
 }
 .stale-band svg {
   flex: none;

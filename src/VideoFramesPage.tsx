@@ -5,6 +5,7 @@ import {
   EmptyState,
   Field,
   Glass,
+  Loader,
   NumberField,
   Progress,
   SegmentedControl,
@@ -79,7 +80,28 @@ const FPS_OPTIONS = FPS_PRESETS.map((preset) => ({ value: preset, label: `${pres
 const FRAME_FORMAT_OPTIONS = FRAME_FORMAT_ORDER.map((id) => ({ value: id, label: FRAME_EXPORT_FORMATS[id].label }))
 const TIME_FORMAT: Intl.NumberFormatOptions = { useGrouping: false, maximumFractionDigits: 2 }
 
-const INPUT_DEBOUNCE_MS = 400
+const MAX_CACHED_EXTRACTIONS = 8
+const MAX_CACHED_FRAMES = DEFAULT_MAX_FRAMES * 3
+
+type ExtractionSettings = { mode: SamplingMode; fps: number; everyN: number; startSec: number; endSec: number }
+
+type CachedExtraction = {
+  frames: Array<FrameRecord>
+  ms: number
+  truncated: boolean
+}
+
+function resolveExtraction(
+  opts: ExtractionSettings,
+  duration: number,
+): { range: { start: number; end: number }; thumbMaxWidth: number; key: string } {
+  const endSec = Math.abs(opts.endSec - duration) <= 0.01 ? duration : opts.endSec
+  const range = clampTimeRange(opts.startSec, endSec, duration)
+  const thumbMaxWidth = typeof window !== 'undefined' && window.devicePixelRatio > 1 ? 480 : 360
+  const param = opts.mode === 'fps' ? opts.fps : opts.mode === 'every-n' ? opts.everyN : ''
+  const key = [opts.mode, param, range.start.toFixed(3), range.end.toFixed(3), thumbMaxWidth].join('|')
+  return { range, thumbMaxWidth, key }
+}
 
 type PendingLargeExport = {
   targets: Array<FrameRecord>
@@ -99,8 +121,8 @@ export default function VideoFramesPage() {
   const staleUrlBatchesRef = useRef<Array<Array<string>>>([])
   const openRunRef = useRef(0)
   const extractRunRef = useRef(0)
+  const extractionCacheRef = useRef(new Map<string, CachedExtraction>())
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dragDepthRef = useRef(0)
   const anchorIndexRef = useRef<number | null>(null)
   const framesRef = useRef<Array<FrameRecord>>([])
@@ -115,6 +137,10 @@ export default function VideoFramesPage() {
   const [extractMs, setExtractMs] = useState<number | null>(null)
   const [truncated, setTruncated] = useState(false)
   const [extractCancelled, setExtractCancelled] = useState(false)
+  const [displayedKey, setDisplayedKey] = useState<string | null>(null)
+  const [openingName, setOpeningName] = useState<string | null>(null)
+  const [posterUrl, setPosterUrl] = useState<string | null>(null)
+  const [posterFailed, setPosterFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [pendingExport, setPendingLargeExport] = useState<PendingLargeExport | null>(null)
@@ -170,16 +196,45 @@ export default function VideoFramesPage() {
     }
   }, [urlEpoch])
 
+  const clearExtractionCache = useCallback(() => {
+    const cache = extractionCacheRef.current
+    if (cache.size === 0) { return }
+    for (const entry of cache.values()) {
+      staleUrlBatchesRef.current.push(entry.frames.map((f) => f.thumbUrl))
+    }
+    cache.clear()
+    setUrlEpoch((n) => n + 1)
+  }, [])
+
+  const storeExtraction = useCallback((key: string, entry: CachedExtraction) => {
+    const cache = extractionCacheRef.current
+    cache.delete(key)
+    cache.set(key, entry)
+    let totalFrames = 0
+    for (const value of cache.values()) { totalFrames += value.frames.length }
+    for (const [oldKey, oldEntry] of cache) {
+      if (cache.size <= MAX_CACHED_EXTRACTIONS && totalFrames <= MAX_CACHED_FRAMES) { break }
+      if (oldKey === key) { continue }
+      cache.delete(oldKey)
+      totalFrames -= oldEntry.frames.length
+      staleUrlBatchesRef.current.push(oldEntry.frames.map((f) => f.thumbUrl))
+      setUrlEpoch((n) => n + 1)
+    }
+  }, [])
+
   useEffect(
     () => () => {
       if (copyTimerRef.current) { clearTimeout(copyTimerRef.current) }
-      if (debounceTimerRef.current) { clearTimeout(debounceTimerRef.current) }
       for (const batch of staleUrlBatchesRef.current) {
         for (const url of batch) { URL.revokeObjectURL(url) }
       }
       for (const url of activeUrlsRef.current) {
         URL.revokeObjectURL(url)
       }
+      for (const entry of extractionCacheRef.current.values()) {
+        for (const f of entry.frames) { URL.revokeObjectURL(f.thumbUrl) }
+      }
+      extractionCacheRef.current.clear()
       staleUrlBatchesRef.current = []
       activeUrlsRef.current = []
       engine.dispose()
@@ -188,14 +243,7 @@ export default function VideoFramesPage() {
   )
 
   const runExtraction = useCallback(
-    async (
-      videoMeta: VideoMetadata,
-      opts: { mode: SamplingMode; fps: number; everyN: number; startSec: number; endSec: number },
-    ) => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current)
-        debounceTimerRef.current = null
-      }
+    async (videoMeta: VideoMetadata, opts: ExtractionSettings) => {
       const runId = ++extractRunRef.current
       scheduleRevokeActiveUrls()
       setFrames([])
@@ -210,8 +258,20 @@ export default function VideoFramesPage() {
       setError(null)
       setNotice(null)
 
-      const range = clampTimeRange(opts.startSec, opts.endSec, videoMeta.duration)
-      const thumbMaxWidth = typeof window !== 'undefined' && window.devicePixelRatio > 1 ? 480 : 360
+      const { range, thumbMaxWidth, key: cacheKey } = resolveExtraction(opts, videoMeta.duration)
+      setDisplayedKey(cacheKey)
+      const cached = extractionCacheRef.current.get(cacheKey)
+      if (cached) {
+        engine.cancelExtraction()
+        storeExtraction(cacheKey, cached)
+        setFrames(cached.frames)
+        setExtracting(false)
+        setExtractMs(cached.ms)
+        setTruncated(cached.truncated)
+        return
+      }
+
+      const runFrames: Array<FrameRecord> = []
       try {
         const result = await engine.extract(
           {
@@ -241,6 +301,7 @@ export default function VideoFramesPage() {
                   thumbUrl,
                 }
               })
+              runFrames.push(...nextRecords)
               setExtractEstimate(batch.totalEstimate)
               setFrames((prev) => prev.concat(nextRecords))
             },
@@ -256,6 +317,11 @@ export default function VideoFramesPage() {
         setExtractMs(result.ms)
         setTruncated(result.truncated)
         setExtractCancelled(result.cancelled)
+        if (!result.cancelled && runFrames.length > 0) {
+          const owned = new Set(runFrames.map((f) => f.thumbUrl))
+          activeUrlsRef.current = activeUrlsRef.current.filter((url) => !owned.has(url))
+          storeExtraction(cacheKey, { frames: runFrames, ms: result.ms, truncated: result.truncated })
+        }
       } catch (error_) {
         if (runId !== extractRunRef.current) { return }
         setExtracting(false)
@@ -264,7 +330,7 @@ export default function VideoFramesPage() {
         }
       }
     },
-    [engine, scheduleRevokeActiveUrls],
+    [engine, scheduleRevokeActiveUrls, storeExtraction],
   )
 
   const loadVideoFile = useCallback(
@@ -283,13 +349,10 @@ export default function VideoFramesPage() {
       }
       const openId = ++openRunRef.current
       extractRunRef.current += 1
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current)
-        debounceTimerRef.current = null
-      }
       engine.cancelExtraction()
       engine.cancelExport()
       scheduleRevokeActiveUrls()
+      clearExtractionCache()
       setFrames([])
       setSelected(new Set())
       anchorIndexRef.current = null
@@ -301,6 +364,8 @@ export default function VideoFramesPage() {
       setTruncated(false)
       setExtractCancelled(false)
       setExtractMs(null)
+      setDisplayedKey(null)
+      setOpeningName(file.name)
 
       try {
         const videoMeta = await engine.open(file)
@@ -309,13 +374,6 @@ export default function VideoFramesPage() {
         setStartSec(0)
         setEndSec(Math.round(videoMeta.duration * 100) / 100)
         setOpening(false)
-        void runExtraction(videoMeta, {
-          mode,
-          fps,
-          everyN,
-          startSec: 0,
-          endSec: videoMeta.duration,
-        })
       } catch (error_) {
         if (openId !== openRunRef.current) { return }
         setOpening(false)
@@ -325,7 +383,7 @@ export default function VideoFramesPage() {
         }
       }
     },
-    [engine, everyN, fps, mode, runExtraction, scheduleRevokeActiveUrls],
+    [clearExtractionCache, engine, scheduleRevokeActiveUrls],
   )
 
   useEffect(() => {
@@ -388,51 +446,75 @@ export default function VideoFramesPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [confirmOpen, inspectIndex, meta, settingsOpen])
 
-  const triggerReExtract = useCallback(
-    (overrides?: Partial<{ mode: SamplingMode; fps: number; everyN: number; startSec: number; endSec: number }>) => {
-      if (!meta) { return }
-      const next = {
-        mode: overrides?.mode ?? mode,
-        fps: overrides?.fps ?? fps,
-        everyN: overrides?.everyN ?? everyN,
-        startSec: overrides?.startSec ?? startSec,
-        endSec: overrides?.endSec ?? endSec,
-      }
-      void runExtraction(meta, next)
-    },
-    [endSec, everyN, fps, meta, mode, runExtraction, startSec],
-  )
+  const needsPoster = meta !== null && displayedKey === null && !opening
+  useEffect(() => {
+    if (!meta || !needsPoster) { return }
+    const controller = new AbortController()
+    let url: string | null = null
+    engine
+      .renderFrame(meta.firstTimestamp, 'jpeg', 85, { forPreview: true, signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) { return }
+        url = URL.createObjectURL(result.blob)
+        setPosterUrl(url)
+      })
+      .catch((error_: unknown) => {
+        if (controller.signal.aborted || isAbortError(error_)) { return }
+        setPosterFailed(true)
+      })
+    return () => {
+      controller.abort()
+      setPosterUrl(null)
+      setPosterFailed(false)
+      if (url) { URL.revokeObjectURL(url) }
+    }
+  }, [engine, meta, needsPoster])
 
-  const scheduleReExtract = useCallback(
-    (overrides: Partial<{ mode: SamplingMode; fps: number; everyN: number; startSec: number; endSec: number }>) => {
-      if (!meta) { return }
-      if (debounceTimerRef.current) { clearTimeout(debounceTimerRef.current) }
-      debounceTimerRef.current = setTimeout(() => {
-        debounceTimerRef.current = null
-        triggerReExtract(overrides)
-      }, INPUT_DEBOUNCE_MS)
-    },
-    [meta, triggerReExtract],
+  const currentSettings = useMemo<ExtractionSettings>(
+    () => ({ mode, fps, everyN, startSec, endSec }),
+    [endSec, everyN, fps, mode, startSec],
   )
+  const currentKey = useMemo(
+    () => (meta ? resolveExtraction(currentSettings, meta.duration).key : null),
+    [currentSettings, meta],
+  )
+  const needsExtract = meta !== null && currentKey !== displayedKey
+
+  const handleExtract = () => {
+    if (!meta || opening || exporting) { return }
+    void runExtraction(meta, currentSettings)
+  }
+
+  const showCachedIfAvailable = (overrides: Partial<ExtractionSettings>) => {
+    if (!meta || extracting || exporting || displayedKey === null) { return }
+    const next = { ...currentSettings, ...overrides }
+    if (extractionCacheRef.current.has(resolveExtraction(next, meta.duration).key)) {
+      void runExtraction(meta, next)
+    }
+  }
 
   const handleModeChange = (nextMode: SamplingMode) => {
+    if (nextMode === mode) { return }
     setMode(nextMode)
-    triggerReExtract({ mode: nextMode })
+    showCachedIfAvailable({ mode: nextMode })
   }
 
-  const handleFpsPresetClick = (preset: number) => {
-    setFps(preset)
-    if (mode === 'fps') { triggerReExtract({ mode: 'fps', fps: preset }) }
-  }
-
-  const handleFpsInputChange = (nextFps: number) => {
+  const handleFpsChange = (nextFps: number) => {
+    if (nextFps === fps) { return }
     setFps(nextFps)
-    if (mode === 'fps') { scheduleReExtract({ mode: 'fps', fps: nextFps }) }
+    showCachedIfAvailable({ fps: nextFps })
   }
 
   const handleEveryNChange = (nextEveryN: number) => {
+    if (nextEveryN === everyN) { return }
     setEveryN(nextEveryN)
-    if (mode === 'every-n') { scheduleReExtract({ mode: 'every-n', everyN: nextEveryN }) }
+    showCachedIfAvailable({ everyN: nextEveryN })
+  }
+
+  const handleRangeChange = (range: { startSec?: number; endSec?: number }) => {
+    if (range.startSec !== undefined) { setStartSec(range.startSec) }
+    if (range.endSec !== undefined) { setEndSec(range.endSec) }
+    showCachedIfAvailable(range)
   }
 
   const handleStopExtract = () => {
@@ -702,6 +784,148 @@ export default function VideoFramesPage() {
     .filter(Boolean)
     .join(' · ')
 
+  const setupStage = opening || !meta || displayedKey === null
+
+  const videoMetaCard = meta && (
+    <Surface padding="sm" className="video-meta-card">
+      <div className="video-meta-name" title={meta.fileName}>
+        {meta.fileName}
+      </div>
+      <div className="video-meta-specs jt-num jt-muted">
+        <span>
+          {meta.width}×{meta.height}
+        </span>
+        <span>{formatTimecode(meta.duration)}</span>
+        {meta.fps && <span>{meta.fps} fps</span>}
+        <span>{formatBytes(meta.fileSize)}</span>
+      </div>
+      <div className="video-meta-tags">
+        {meta.formatName && <Tag>{meta.formatName}</Tag>}
+        {meta.codec && <Tag>{meta.codec}</Tag>}
+        <Tag>{meta.engine === 'webcodecs' ? 'WebCodecs' : 'Video fallback'}</Tag>
+      </div>
+    </Surface>
+  )
+
+  const extractionControls = (
+    <>
+    <SegmentedControl
+      aria-label="Extraction mode"
+      value={mode}
+      options={SAMPLING_MODES}
+      onValueChange={handleModeChange}
+    />
+
+    {mode === 'fps' && (
+      <>
+        <ChipGroup
+          aria-label="Frame rate presets"
+          columns="wrap"
+          size="sm"
+          options={FPS_OPTIONS}
+          value={fps}
+          onValueChange={handleFpsChange}
+        />
+        <Field label="Custom frame rate">
+          <NumberField
+            value={fps}
+            min={1}
+            max={120}
+            format={INTEGER_FORMAT}
+            suffix="fps"
+            onValueChange={(value) => { if (value !== null) { handleFpsChange(Math.round(value)) } }}
+          />
+        </Field>
+        {fpsExceedsSource && meta?.fps && (
+          <p className="note">
+            Source is {meta.fps} fps — duplicate timestamps are skipped automatically.
+          </p>
+        )}
+      </>
+    )}
+
+    {mode === 'every-n' && (
+      <Field
+        label="Keep every Nth frame"
+        description={
+          isFallback
+            ? 'Browser fallback approximates frame cadence at 30 fps.'
+            : 'Skips intermediate frames while scanning sequentially.'
+        }
+      >
+        <NumberField
+          value={everyN}
+          min={1}
+          max={1000}
+          format={INTEGER_FORMAT}
+          suffix="frames"
+          onValueChange={(value) => { if (value !== null) { handleEveryNChange(Math.round(value)) } }}
+        />
+      </Field>
+    )}
+
+    {mode === 'keyframes' && (
+      <p className="note">
+        {isFallback
+          ? 'Browser video fallback cannot read container keyframe indices — samples approximately 1 frame per second instead.'
+          : 'Extracts only I-frames (keyframes) directly from the container index — instant even on large files.'}
+      </p>
+    )}
+
+    {mode === 'all' && (
+      <p className="note">
+        {isFallback
+          ? 'Browser video fallback samples approximately 30 fps (exact frame decoding requires WebCodecs).'
+          : `Decodes every frame sequentially in a Web Worker (up to ${DEFAULT_MAX_FRAMES.toLocaleString()} frames per scan).`}
+      </p>
+    )}
+
+    {meta && meta.duration > 0 && (
+      <div className="range-field" role="group" aria-labelledby={rangeLabelId}>
+        <div className="range-head">
+          <span className="jt-field__label" id={rangeLabelId}>
+            Time range (seconds)
+          </span>
+          {rangeChanged && (
+            <Button
+              variant="link"
+              size="sm"
+              onClick={() => {
+                handleRangeChange({ startSec: 0, endSec: Math.round(meta.duration * 100) / 100 })
+              }}
+            >
+              Full clip
+            </Button>
+          )}
+        </div>
+        <div className="inline-fields">
+          <NumberField
+            aria-label="Start time in seconds"
+            min={0}
+            max={meta.duration}
+            step={0.1}
+            format={TIME_FORMAT}
+            value={startSec}
+            onValueChange={(v) => handleRangeChange({ startSec: v ?? 0 })}
+          />
+          <span className="times" aria-hidden>
+            –
+          </span>
+          <NumberField
+            aria-label="End time in seconds"
+            min={0}
+            max={meta.duration}
+            step={0.1}
+            format={TIME_FORMAT}
+            value={endSec}
+            onValueChange={(v) => handleRangeChange({ endSec: v ?? 0 })}
+          />
+        </div>
+      </div>
+    )}
+    </>
+  )
+
   const runBar = (
     <Glass level="chrome" className={`run-bar ${!meta ? 'is-empty' : ''}`}>
       {extracting ? (
@@ -764,14 +988,20 @@ export default function VideoFramesPage() {
               {copiedIndex === selectedFrames[0].index ? 'Copied to clipboard' : 'Copy selected frame'}
             </Button>
           )}
-          <Button
-            className="run-button"
-            variant="primary"
-            disabled={!meta || frames.length === 0 || opening}
-            onClick={() => void handleDownloadBatch()}
-          >
-            {meta && frames.length > 0 ? downloadLabel : 'Choose a video first'}
-          </Button>
+          {needsExtract ? (
+            <Button className="run-button" variant="primary" disabled={opening} onClick={handleExtract}>
+              Extract frames
+            </Button>
+          ) : (
+            <Button
+              className="run-button"
+              variant="primary"
+              disabled={!meta || frames.length === 0 || opening}
+              onClick={() => void handleDownloadBatch()}
+            >
+              {meta && frames.length > 0 ? downloadLabel : 'Choose a video first'}
+            </Button>
+          )}
         </>
       )}
     </Glass>
@@ -779,7 +1009,7 @@ export default function VideoFramesPage() {
 
   return (
     <>
-      <div className="app">
+      <div className={setupStage ? 'app app--single' : 'app'}>
         <input
           ref={fileInputRef}
           type="file"
@@ -794,218 +1024,116 @@ export default function VideoFramesPage() {
 
         <SiteHeader current="/video-frames" badgeTitle="Videos are decoded locally with WebCodecs in your browser" />
 
-        <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Frame settings" footer={runBar}>
-        {meta && (
-          <Section
-            title="Video"
-            aside={
-              <Button
-                size="sm"
-                variant="ghost"
-                className="spacer-left"
-                disabled={opening || exporting}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Replace
-              </Button>
-            }
-          >
-            <Surface padding="sm" className="video-meta-card">
-              <div className="video-meta-name" title={meta.fileName}>
-                {meta.fileName}
-              </div>
-              <div className="video-meta-specs jt-num jt-muted">
-                <span>
-                  {meta.width}×{meta.height}
-                </span>
-                <span>{formatTimecode(meta.duration)}</span>
-                {meta.fps && <span>{meta.fps} fps</span>}
-                <span>{formatBytes(meta.fileSize)}</span>
-              </div>
-              <div className="video-meta-tags">
-                {meta.formatName && <Tag>{meta.formatName}</Tag>}
-                {meta.codec && <Tag>{meta.codec}</Tag>}
-                <Tag>{meta.engine === 'webcodecs' ? 'WebCodecs' : 'Video fallback'}</Tag>
-              </div>
-            </Surface>
-          </Section>
-        )}
-
-        <Section title="Frame extraction">
-          <SegmentedControl
-            aria-label="Extraction mode"
-            value={mode}
-            options={SAMPLING_MODES}
-            onValueChange={handleModeChange}
-          />
-
-          {mode === 'fps' && (
-            <>
-              <ChipGroup
-                aria-label="Frame rate presets"
-                columns="wrap"
-                size="sm"
-                options={FPS_OPTIONS}
-                value={fps}
-                onValueChange={handleFpsPresetClick}
-              />
-              <Field label="Custom frame rate">
-                <NumberField
-                  value={fps}
-                  min={1}
-                  max={120}
-                  format={INTEGER_FORMAT}
-                  suffix="fps"
-                  onValueChange={(value) => { if (value !== null) { handleFpsInputChange(Math.round(value)) } }}
-                />
-              </Field>
-              {fpsExceedsSource && meta?.fps && (
-                <p className="note">
-                  Source is {meta.fps} fps — duplicate timestamps are skipped automatically.
-                </p>
-              )}
-            </>
-          )}
-
-          {mode === 'every-n' && (
-            <Field
-              label="Keep every Nth frame"
-              description={
-                isFallback
-                  ? 'Browser fallback approximates frame cadence at 30 fps.'
-                  : 'Skips intermediate frames while scanning sequentially.'
+        {!setupStage && (
+          <SettingsDock open={settingsOpen} onOpenChange={setSettingsOpen} title="Frame settings" footer={runBar}>
+          {meta && (
+            <Section
+              title="Video"
+              aside={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="spacer-left"
+                  disabled={opening || exporting}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Replace
+                </Button>
               }
             >
-              <NumberField
-                value={everyN}
-                min={1}
-                max={1000}
-                format={INTEGER_FORMAT}
-                suffix="frames"
-                onValueChange={(value) => { if (value !== null) { handleEveryNChange(Math.round(value)) } }}
+              {videoMetaCard}
+            </Section>
+          )}
+
+          <Section title="Frame extraction">{extractionControls}</Section>
+
+          <Section title="Download format">
+            <ChipGroup
+              aria-label="Download image format"
+              columns={3}
+              options={FRAME_FORMAT_OPTIONS}
+              value={exportFormat}
+              onValueChange={setExportFormat}
+            />
+            {formatInfo.supportsQuality ? (
+              <Slider
+                label="Quality"
+                value={exportQuality}
+                min={10}
+                max={100}
+                formatValue={(v) => `${v}%`}
+                onValueChange={setExportQuality}
+              />
+            ) : (
+              <p className="note">Lossless full-resolution PNG. Clipboard copy always uses PNG.</p>
+            )}
+
+            <Field label="Multi-frame download">
+              <SegmentedControl
+                value={destination}
+                options={[
+                  { value: 'zip', label: 'ZIP' },
+                  ...(supportsFolderOutput ? [{ value: 'folder' as const, label: 'Folder' }] : []),
+                  { value: 'files', label: 'Files' },
+                ]}
+                onValueChange={setDestination}
               />
             </Field>
-          )}
-
-          {mode === 'keyframes' && (
-            <p className="note">
-              {isFallback
-                ? 'Browser video fallback cannot read container keyframe indices — samples approximately 1 frame per second instead.'
-                : 'Extracts only I-frames (keyframes) directly from the container index — instant even on large files.'}
-            </p>
-          )}
-
-          {mode === 'all' && (
-            <p className="note">
-              {isFallback
-                ? 'Browser video fallback samples approximately 30 fps (exact frame decoding requires WebCodecs).'
-                : `Decodes every frame sequentially in a Web Worker (up to ${DEFAULT_MAX_FRAMES.toLocaleString()} frames per scan).`}
-            </p>
-          )}
-
-          {meta && meta.duration > 0 && (
-            <div className="range-field" role="group" aria-labelledby={rangeLabelId}>
-              <div className="range-head">
-                <span className="jt-field__label" id={rangeLabelId}>
-                  Time range (seconds)
+            {destination === 'folder' && supportsFolderOutput && (
+              <div className="folder-row">
+                <span className="jt-muted">
+                  {folderHandle ? `Folder: ${folderHandle.name}` : 'Pick a destination folder on download'}
                 </span>
-                {rangeChanged && (
-                  <Button
-                    variant="link"
-                    size="sm"
-                    onClick={() => {
-                      const fullEnd = Math.round(meta.duration * 100) / 100
-                      setStartSec(0)
-                      setEndSec(fullEnd)
-                      triggerReExtract({ startSec: 0, endSec: meta.duration })
-                    }}
-                  >
-                    Full clip
-                  </Button>
-                )}
+                <Button size="sm" variant="secondary" onClick={() => void handlePickFolder()}>
+                  {folderHandle ? 'Change' : 'Choose'}
+                </Button>
               </div>
-              <div className="inline-fields">
-                <NumberField
-                  aria-label="Start time in seconds"
-                  min={0}
-                  max={meta.duration}
-                  step={0.1}
-                  format={TIME_FORMAT}
-                  value={startSec}
-                  onValueChange={(v) => setStartSec(v ?? 0)}
-                />
-                <span className="times" aria-hidden>
-                  –
-                </span>
-                <NumberField
-                  aria-label="End time in seconds"
-                  min={0}
-                  max={meta.duration}
-                  step={0.1}
-                  format={TIME_FORMAT}
-                  value={endSec}
-                  onValueChange={(v) => setEndSec(v ?? 0)}
-                />
-              </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={opening || exporting}
-                onClick={() => triggerReExtract()}
-              >
-                Apply range
-              </Button>
-            </div>
-          )}
-        </Section>
-
-        <Section title="Download format">
-          <ChipGroup
-            aria-label="Download image format"
-            columns={3}
-            options={FRAME_FORMAT_OPTIONS}
-            value={exportFormat}
-            onValueChange={setExportFormat}
-          />
-          {formatInfo.supportsQuality ? (
-            <Slider
-              label="Quality"
-              value={exportQuality}
-              min={10}
-              max={100}
-              formatValue={(v) => `${v}%`}
-              onValueChange={setExportQuality}
-            />
-          ) : (
-            <p className="note">Lossless full-resolution PNG. Clipboard copy always uses PNG.</p>
-          )}
-
-          <Field label="Multi-frame download">
-            <SegmentedControl
-              value={destination}
-              options={[
-                { value: 'zip', label: 'ZIP' },
-                ...(supportsFolderOutput ? [{ value: 'folder' as const, label: 'Folder' }] : []),
-                { value: 'files', label: 'Files' },
-              ]}
-              onValueChange={setDestination}
-            />
-          </Field>
-          {destination === 'folder' && supportsFolderOutput && (
-            <div className="folder-row">
-              <span className="jt-muted">
-                {folderHandle ? `Folder: ${folderHandle.name}` : 'Pick a destination folder on download'}
-              </span>
-              <Button size="sm" variant="secondary" onClick={() => void handlePickFolder()}>
-                {folderHandle ? 'Change' : 'Choose'}
-              </Button>
-            </div>
-          )}
-        </Section>
-        </SettingsDock>
+            )}
+          </Section>
+          </SettingsDock>
+        )}
 
         <main className="main">
-          {!meta ? (
+          {opening ? (
+            <div className="empty">
+              <Surface padding="none" className="empty-surface">
+                <div className="video-setup video-setup--opening">
+                  <Loader size="lg" label="Reading video" />
+                  <p className="note">Reading {openingName ?? 'video'}…</p>
+                </div>
+              </Surface>
+            </div>
+          ) : meta && displayedKey === null ? (
+            <div className="empty">
+              <Surface padding="none" className="empty-surface empty-surface--setup">
+                <div className="video-setup">
+                  {!posterFailed && (
+                    <div
+                      className="video-setup-poster"
+                      style={{ aspectRatio: `${meta.width} / ${Math.max(1, meta.height)}` }}
+                    >
+                      {posterUrl ? (
+                        <img src={posterUrl} alt={`First frame of ${meta.fileName}`} />
+                      ) : (
+                        <Loader size="fill" variant="overlay" label="Loading preview" />
+                      )}
+                    </div>
+                  )}
+                  {videoMetaCard}
+                  <h1 className="video-setup-title">How should frames be extracted?</h1>
+                  <div className="section-body">{extractionControls}</div>
+                  <div className="video-setup-actions">
+                    <Button variant="ghost" disabled={opening} onClick={() => fileInputRef.current?.click()}>
+                      Choose another video
+                    </Button>
+                    <Button variant="primary" onClick={handleExtract}>
+                      Extract frames
+                    </Button>
+                  </div>
+                </div>
+              </Surface>
+            </div>
+          ) : !meta ? (
             <div className="empty">
               <Surface padding="none" className="empty-surface">
                 <EmptyState
@@ -1036,9 +1164,6 @@ export default function VideoFramesPage() {
                       {error}
                     </p>
                   )}
-                  <Button variant="ghost" className="empty-settings" onClick={() => setSettingsOpen(true)}>
-                    Choose extraction settings first
-                  </Button>
                 </EmptyState>
               </Surface>
             </div>
@@ -1087,6 +1212,10 @@ export default function VideoFramesPage() {
               {error && (
                 <div className="stale-band generate-banner is-warn" role="alert">
                   <span>{error}</span>
+                  <span className="spacer" />
+                  <Button size="sm" variant="secondary" onClick={handleExtract}>
+                    Try again
+                  </Button>
                 </div>
               )}
 
@@ -1104,6 +1233,20 @@ export default function VideoFramesPage() {
                   <span>
                     Extraction stopped early. Showing the {frames.length.toLocaleString()} frames decoded so far.
                   </span>
+                  <span className="spacer" />
+                  <Button size="sm" variant="secondary" onClick={handleExtract}>
+                    Extract again
+                  </Button>
+                </div>
+              )}
+
+              {needsExtract && !extracting && displayedKey !== null && (
+                <div className="stale-band generate-banner" role="status">
+                  <span>Settings changed. These frames are from your previous settings.</span>
+                  <span className="spacer" />
+                  <Button size="sm" variant="secondary" onClick={handleExtract}>
+                    Extract frames
+                  </Button>
                 </div>
               )}
 
@@ -1155,7 +1298,7 @@ export default function VideoFramesPage() {
         {dragActive && (
           <div className="drop-overlay" aria-hidden>
             <Glass className="drop-overlay-inner">
-              {exporting ? 'Wait for export to finish' : 'Drop video to extract frames'}
+              {exporting ? 'Wait for export to finish' : 'Drop video to open it'}
             </Glass>
           </div>
         )}
