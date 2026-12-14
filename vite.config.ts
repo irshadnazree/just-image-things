@@ -17,8 +17,9 @@ export default defineConfig(({ mode }) => ({
   preview: { headers: ISOLATION_HEADERS },
   build:
     mode === 'agent'
-      ? { outDir: AGENT_SITE_DIR, emptyOutDir: true }
+      ? { outDir: AGENT_SITE_DIR, emptyOutDir: true, chunkSizeWarningLimit: 800 }
       : {
+          chunkSizeWarningLimit: 800,
           rollupOptions: {
             input: {
               main: resolve(import.meta.dirname, 'index.html'),
