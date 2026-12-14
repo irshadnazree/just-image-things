@@ -16,6 +16,7 @@ import {
   Tag,
 } from '@irshadnazree/just-things-ui'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import {
   FilesSink,
   FolderSink,
@@ -1110,7 +1111,12 @@ export default function VideoFramesPage() {
                   {!posterFailed && (
                     <div
                       className="video-setup-poster"
-                      style={{ aspectRatio: `${meta.width} / ${Math.max(1, meta.height)}` }}
+                      style={
+                        {
+                          aspectRatio: `${meta.width} / ${Math.max(1, meta.height)}`,
+                          '--poster-ar': meta.width / Math.max(1, meta.height),
+                        } as CSSProperties
+                      }
                     >
                       {posterUrl ? (
                         <img src={posterUrl} alt={`First frame of ${meta.fileName}`} />

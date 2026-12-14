@@ -493,12 +493,14 @@ fieldset:disabled {
   align-items: center;
   text-align: center;
 }
+/* Shrinks to the frame's own shape under the height cap, so there are no letterbox bars. */
 .video-setup-poster {
   position: relative;
-  width: 100%;
+  width: min(100%, 260px * var(--poster-ar, 1.7778));
   max-height: 260px;
+  margin-inline: auto;
   overflow: hidden;
-  border-radius: var(--jt-radius-nest);
+  border-radius: var(--jt-radius-surface);
   background: var(--jt-paper-2);
 }
 .video-setup-poster img {
