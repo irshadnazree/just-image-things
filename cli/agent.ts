@@ -74,21 +74,26 @@ function defaultOutDir(paths: Array<string>): string {
   return join(dirname(first), 'images_processed')
 }
 
+const SITE_SOURCES = ['agent.html', 'vite.config.ts', 'package.json', 'bun.lock', 'src/agent', 'src/app', 'src/lib', 'src/worker']
+
+const isTestPath = (name: string) => name === '__tests__' || /\.(test|spec)\.[cm]?[jt]sx?$/.test(name)
+
 function newestMtime(path: string): number {
   if (!existsSync(path)) { return 0 }
   const st = statSync(path)
   if (!st.isDirectory()) { return st.mtimeMs }
   let newest = st.mtimeMs
-  for (const entry of readdirSync(path)) { newest = Math.max(newest, newestMtime(join(path, entry))) }
+  for (const entry of readdirSync(path)) {
+    if (!isTestPath(entry)) { newest = Math.max(newest, newestMtime(join(path, entry))) }
+  }
   return newest
 }
 
 function ensureSite(force: boolean) {
-  const index = join(SITE_DIR, 'index.html')
-  if (!force && existsSync(index)) {
-    const sources = ['src', 'public', 'index.html', 'vite.config.ts', 'package.json', 'bun.lock']
-    const newest = Math.max(...sources.map((s) => newestMtime(join(ROOT, s))))
-    if (newest <= statSync(index).mtimeMs) { return }
+  const entry = join(SITE_DIR, 'agent.html')
+  if (!force && existsSync(entry)) {
+    const newest = Math.max(...SITE_SOURCES.map((s) => newestMtime(join(ROOT, s))))
+    if (newest <= statSync(entry).mtimeMs) { return }
   }
   log('Building the site for agent mode…')
   const vite = join(ROOT, 'node_modules/vite/bin/vite.js')
@@ -336,7 +341,7 @@ const staticCache = new Map<string, { body: Buffer; contentType: string; cacheCo
 
 async function serveStatic(pathname: string, res: ServerResponse) {
   let file = resolve(SITE_DIR, `.${decodeURIComponent(pathname)}`)
-  if (!file.startsWith(SITE_DIR + sep) || !existsSync(file) || statSync(file).isDirectory()) { file = join(SITE_DIR, 'index.html') }
+  if (!file.startsWith(SITE_DIR + sep) || !existsSync(file) || statSync(file).isDirectory()) { file = join(SITE_DIR, 'agent.html') }
   let entry = staticCache.get(file)
   if (!entry) {
     const isAsset = file.startsWith(join(SITE_DIR, 'assets') + sep)
@@ -547,7 +552,7 @@ async function run(opts: CliOptions): Promise<number> {
   try {
     process.once('SIGINT', onSignal)
     process.once('SIGTERM', onSignal)
-    browser = launchBrowser(browserBin, `http://127.0.0.1:${port}/?agent=${token}`, opts.headed)
+    browser = launchBrowser(browserBin, `http://127.0.0.1:${port}/agent.html?agent=${token}`, opts.headed)
     browser.proc.on('exit', (code) => settle({ ok: false, message: `The browser exited unexpectedly (code ${code}).` }))
     browser.proc.on('error', (err) => settle({ ok: false, message: `Could not start ${browserBin}: ${err.message}` }))
     result = await outcome
