@@ -179,11 +179,13 @@ export function FrameLightbox({
             className="lightbox-media"
             style={{ '--frame-ar': meta.width > 0 && meta.height > 0 ? meta.width / meta.height : 16 / 9 } as CSSProperties}
           >
-            <img
-              src={fullUrl ?? frame.thumbUrl}
-              alt={`${fullLabel} at ${formatTimecode(frame.timestamp)}`}
-              className="lightbox-img checker"
-            />
+            <div className="lightbox-frame checker">
+              <img
+                src={fullUrl ?? frame.thumbUrl}
+                alt={`${fullLabel} at ${formatTimecode(frame.timestamp)}`}
+                className="lightbox-img"
+              />
+            </div>
           </div>
 
           <Button
