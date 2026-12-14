@@ -145,6 +145,7 @@ export default function VideoFramesPage() {
   const metaRef = useRef<VideoMetadata | null>(null)
   const latestOpenRef = useRef<Promise<VideoMetadata> | null>(null)
   const openPromiseRef = useRef<Promise<VideoMetadata> | null>(null)
+  const lastOpenErrorRef = useRef<Error | null>(null)
 
   const [meta, setMeta] = useState<VideoMetadata | null>(null)
   const [frames, setFrames] = useState<Array<FrameRecord>>([])
@@ -357,9 +358,13 @@ export default function VideoFramesPage() {
         if (!result.cancelled && runFrames.length > 0) {
           const owned = new Set(runFrames.map((f) => f.thumbUrl))
           activeUrlsRef.current = activeUrlsRef.current.filter((url) => !owned.has(url))
-          storeExtraction(cacheKey, { frames: runFrames, ms: result.ms, truncated: result.truncated })
+          const entry = { frames: runFrames, ms: result.ms, truncated: result.truncated }
           if (!result.truncated && opts.maxFrames !== undefined && opts.maxFrames !== DEFAULT_MAX_FRAMES) {
-            setDisplayedKey(resolveExtraction({ ...opts, maxFrames: undefined }, videoMeta.duration).key)
+            const canonicalKey = resolveExtraction({ ...opts, maxFrames: undefined }, videoMeta.duration).key
+            setDisplayedKey(canonicalKey)
+            storeExtraction(canonicalKey, entry)
+          } else {
+            storeExtraction(cacheKey, entry)
           }
         }
         return { kind: 'done', frames: runFrames, truncated: result.truncated, cancelled: result.cancelled, meta: latestMeta }
@@ -435,13 +440,19 @@ export default function VideoFramesPage() {
 
   const trackOpen = useCallback(
     (file: File): Promise<VideoMetadata> => {
+      lastOpenErrorRef.current = null
       const promise = openVideoFile(file)
       latestOpenRef.current = promise
       openPromiseRef.current = promise
       const settle = () => {
         if (openPromiseRef.current === promise) { openPromiseRef.current = null }
       }
-      promise.then(settle, settle)
+      promise.then(settle, (error_: unknown) => {
+        if (latestOpenRef.current === promise && !isAbortError(error_)) {
+          lastOpenErrorRef.current = error_ instanceof Error ? error_ : new Error(String(error_))
+        }
+        settle()
+      })
       return promise
     },
     [openVideoFile],
@@ -460,15 +471,12 @@ export default function VideoFramesPage() {
       async current() {
         let pending = openPromiseRef.current
         while (pending) {
-          try {
-            await pending
-          } catch (error_) {
-            if (latestOpenRef.current === pending && !isAbortError(error_)) { throw error_ }
-          }
+          await pending.catch(() => {})
           const next = openPromiseRef.current
           if (!next || next === pending) { break }
           pending = next
         }
+        if (lastOpenErrorRef.current) { throw lastOpenErrorRef.current }
         return metaRef.current
       },
       exportDefaults: () => ({ format: exportFormat, quality: exportQuality }),
@@ -486,8 +494,8 @@ export default function VideoFramesPage() {
           mode: settings.mode,
           fps: settings.fps,
           everyN: settings.everyN,
-          startSec: range.start,
-          endSec: range.end,
+          startSec: startSecClamped,
+          endSec: endSecClamped,
           maxFrames: settings.maxFrames,
         })
         if (outcome.kind === 'superseded') { throw new Error('The extraction was replaced by another one started on the page.') }
