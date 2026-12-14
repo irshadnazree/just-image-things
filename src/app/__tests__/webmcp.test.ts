@@ -41,6 +41,8 @@ const tool = (name: string): WebMcpTool => ({
   execute: async () => name,
 })
 
+const settled = (ctx: { waited: Array<Promise<unknown>> }) => Promise.all(ctx.waited)
+
 const names = (pathname: string) => webMcpToolsForPath(pathname).map((t) => t.name)
 
 describe('getModelContext', () => {
@@ -118,6 +120,56 @@ describe('registerWebMcpTools', () => {
     expect(() => registerWebMcpTools([tool('a')], voidReturn.mc)()).not.toThrow()
   })
 
+  it('keeps the second StrictMode mount active when the first async registration settles after cleanup', async () => {
+    const ctx = fakeContext({ legacy: true, waitForToolsUntil: true })
+    registerWebMcpTools([tool('a'), tool('b')], ctx.mc)()
+    const cleanup = registerWebMcpTools([tool('a'), tool('b')], ctx.mc)
+    await settled(ctx)
+    expect([...ctx.active]).toEqual(['a', 'b'])
+    expect(ctx.unregistered).toEqual([])
+    cleanup()
+    expect(ctx.active.size).toBe(0)
+    expect(ctx.unregistered).toEqual(['a', 'b'])
+  })
+
+  it('keeps the newer registration when the stale one settles last', async () => {
+    const deferred: Array<() => void> = []
+    const ctx = fakeContext({
+      legacy: true,
+      waitForToolsUntil: true,
+      result: () =>
+        new Promise<void>((resolve) => {
+          deferred.push(resolve)
+        }),
+    })
+    registerWebMcpTools([tool('a')], ctx.mc)()
+    const cleanup = registerWebMcpTools([tool('a')], ctx.mc)
+    deferred[1]()
+    await ctx.waited[1]
+    deferred[0]()
+    await ctx.waited[0]
+    expect([...ctx.active]).toEqual(['a'])
+    expect(ctx.unregistered).toEqual([])
+    cleanup()
+    expect(ctx.unregistered).toEqual(['a'])
+  })
+
+  it('still unregisters a disposed registration that settles late when nothing replaced it', async () => {
+    const deferred: Array<() => void> = []
+    const ctx = fakeContext({
+      legacy: true,
+      waitForToolsUntil: true,
+      result: () =>
+        new Promise<void>((resolve) => {
+          deferred.push(resolve)
+        }),
+    })
+    registerWebMcpTools([tool('a')], ctx.mc)()
+    deferred[0]()
+    await settled(ctx)
+    expect(ctx.unregistered).toEqual(['a'])
+  })
+
   it('is a no-op without WebMCP or tools', () => {
     expect(() => registerWebMcpTools([tool('a')], null)()).not.toThrow()
     expect(() => registerWebMcpTools([tool('a')], {})()).not.toThrow()
@@ -170,6 +222,17 @@ describe('route-scoped WebMCP tools', () => {
 
     await Promise.resolve()
     expect(ctx.unregistered).toEqual(['convert_images', 'list_queued_images', 'generate_test_image', 'extract_video_frames'])
+  })
+
+  it('keeps route tools after a StrictMode double mount with async legacy registration', async () => {
+    const ctx = fakeContext({ legacy: true, waitForToolsUntil: true })
+    syncWebMcpForRoute('/', ctx.mc)()
+    const cleanup = syncWebMcpForRoute('/', ctx.mc)
+    await settled(ctx)
+    expect([...ctx.active]).toEqual(['convert_images', 'list_queued_images'])
+    expect(ctx.unregistered).toEqual([])
+    cleanup()
+    expect(ctx.active.size).toBe(0)
   })
 
   it('re-registers after a StrictMode-style cleanup and re-run', () => {

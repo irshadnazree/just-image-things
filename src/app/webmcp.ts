@@ -53,6 +53,24 @@ function tryUnregister(mc: ModelContextLike, name: string) {
   }
 }
 
+const owners = new WeakMap<ModelContextLike, Map<string, symbol>>()
+
+function ownersFor(mc: ModelContextLike): Map<string, symbol> {
+  let map = owners.get(mc)
+  if (!map) {
+    map = new Map()
+    owners.set(mc, map)
+  }
+  return map
+}
+
+function releaseOwnership(mc: ModelContextLike, name: string, token: symbol) {
+  const map = ownersFor(mc)
+  if (map.get(name) !== token) { return }
+  map.delete(name)
+  tryUnregister(mc, name)
+}
+
 /**
  * Register tools with WebMCP and return a cleanup that unregisters them (aborting the
  * registration signal and, for older builds, calling `unregisterTool`). Never throws or
@@ -61,30 +79,43 @@ function tryUnregister(mc: ModelContextLike, name: string) {
 export function registerWebMcpTools(tools: ReadonlyArray<WebMcpTool>, mc: ModelContextLike | null = getModelContext()): () => void {
   if (!mc || typeof mc.registerTool !== 'function' || !tools.length) { return noop }
   const controller = new AbortController()
-  const names: Array<string> = []
+  const toolOwners = ownersFor(mc)
+  const registered: Array<{ name: string; token: symbol }> = []
   const pending: Array<Promise<unknown>> = []
   let disposed = false
   for (const tool of tools) {
+    const token = Symbol(tool.name)
+    const previous = toolOwners.get(tool.name)
+    const disown = () => {
+      if (toolOwners.get(tool.name) !== token) { return }
+      if (previous) {
+        toolOwners.set(tool.name, previous)
+      } else {
+        toolOwners.delete(tool.name)
+      }
+    }
     try {
+      toolOwners.set(tool.name, token)
       const result = mc.registerTool(tool, { signal: controller.signal })
       if (isThenable(result)) {
         pending.push(
           Promise.resolve(result).then(
             () => {
               if (disposed) {
-                tryUnregister(mc, tool.name)
+                releaseOwnership(mc, tool.name, token)
               } else {
-                names.push(tool.name)
+                registered.push({ name: tool.name, token })
               }
             },
-            noop,
+            disown,
           ),
         )
       } else {
-        names.push(tool.name)
+        registered.push({ name: tool.name, token })
         pending.push(Promise.resolve())
       }
     } catch {
+      disown()
       continue
     }
   }
@@ -98,8 +129,8 @@ export function registerWebMcpTools(tools: ReadonlyArray<WebMcpTool>, mc: ModelC
   return () => {
     if (disposed) { return }
     disposed = true
-    for (const name of names) {
-      tryUnregister(mc, name)
+    for (const { name, token } of registered) {
+      releaseOwnership(mc, name, token)
     }
     controller.abort()
   }
