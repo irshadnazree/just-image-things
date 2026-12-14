@@ -565,8 +565,8 @@ async function run(opts: CliOptions): Promise<number> {
   }, 5000)
   let result: { ok: true } | { ok: false; message: string }
   try {
-    process.on('SIGINT', onSignal)
-    process.on('SIGTERM', onSignal)
+    process.once('SIGINT', onSignal)
+    process.once('SIGTERM', onSignal)
     browser = launchBrowser(browserBin, `http://127.0.0.1:${port}/agent.html?agent=${token}`, opts.headed)
     browser.proc.on('exit', (code) => settle({ ok: false, message: `The browser exited unexpectedly (code ${code}).` }))
     browser.proc.on('error', (err) => settle({ ok: false, message: `Could not start ${browserBin}: ${err.message}` }))
