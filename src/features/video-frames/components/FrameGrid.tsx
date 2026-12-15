@@ -1,4 +1,4 @@
-import { Glass, Surface } from '@irshadnazree/just-things-ui'
+import { CheckIcon, Glass, Surface } from '@irshadnazree/just-things-ui'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { formatFrameLabel, formatTimecode } from '../video-frames'
 import type { FrameRecord, GridDensity } from '../video-frames'
@@ -163,11 +163,7 @@ export function FrameGrid({
                       />
                       {selectMode && (
                         <span className={`frame-check ${isSelected ? 'is-checked' : ''}`} aria-hidden>
-                          {isSelected && (
-                            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2">
-                              <path d="M2 6.2 4.7 9 10 3" strokeLinecap="round" strokeLinejoin="round" />
-                            </svg>
-                          )}
+                          {isSelected && <CheckIcon size={12} />}
                         </span>
                       )}
                       {frame.isKeyframe && (

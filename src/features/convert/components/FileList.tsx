@@ -1,4 +1,4 @@
-import { Button, Spinner, Tag } from '@irshadnazree/just-things-ui'
+import { Button, CheckIcon, InfoIcon, MinusIcon, Spinner, Tag, XIcon } from '@irshadnazree/just-things-ui'
 import { useEffect, useRef, useState } from 'react'
 import { useFreshStats, useStore } from '../store'
 import type { Item } from '../store'
@@ -21,25 +21,13 @@ const STATUS_LABEL: Record<Item['status'], string> = {
 function StatusIcon({ status }: { status: Item['status'] }) {
   if (status === 'processing') { return <Spinner /> }
   if (status === 'done') {
-    return (
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M3 8.5l3.2 3L13 4.5" />
-      </svg>
-    )
+    return <CheckIcon size={14} />
   }
   if (status === 'error') {
-    return (
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-        <path d="M4 4l8 8M12 4l-8 8" />
-      </svg>
-    )
+    return <XIcon size={14} />
   }
   if (status === 'skipped') {
-    return (
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-        <path d="M4 8h8" />
-      </svg>
-    )
+    return <MinusIcon size={14} />
   }
   return <span className="status-ring" />
 }
@@ -127,10 +115,7 @@ function ResultBand() {
     if (running || !last?.finishedAt || last.cancelled) { return null }
     return (
       <div className="stale-band" role="status">
-        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
-          <circle cx="8" cy="8" r="6.5" />
-          <path d="M8 7.2v4M8 4.8v.01" />
-        </svg>
+        <InfoIcon />
         <span>
           <strong>Settings changed.</strong> The sizes below are from the last run
           {last.settings.format === 'original' ? '' : ` (${FORMAT_BY_ID[last.settings.format].label})`}. Convert again to

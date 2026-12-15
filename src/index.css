@@ -921,6 +921,13 @@ fieldset:disabled {
 .status-skipped .status {
   color: var(--jt-bad);
 }
+/* Phosphor bold thins out at small sizes; outline it like just-things-ui's checkbox and toast icons. */
+.status svg,
+.frame-check svg {
+  stroke: currentColor;
+  stroke-width: 12;
+  stroke-linejoin: round;
+}
 .status-ring {
   width: 9px;
   height: 9px;
