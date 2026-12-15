@@ -1355,12 +1355,14 @@ fieldset:disabled {
   cursor: pointer;
 }
 
-.frame-action-btn:hover {
-  border-color: rgb(255 255 255 / 0.45);
+@media (hover: hover) and (pointer: fine) {
+  .frame-action-btn:hover:not(:disabled) {
+    border-color: rgb(255 255 255 / 0.45);
+  }
 }
 
 .frame-action-btn:disabled {
-  opacity: 0.5;
+  opacity: var(--jt-disabled-opacity);
   cursor: progress;
 }
 
