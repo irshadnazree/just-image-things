@@ -24,7 +24,7 @@ export function SiteHeader({ current, badgeTitle }: { current?: Route; badgeTitl
       className="topbar"
       app="image"
       homeRender={<a href="/" onClick={(e) => handleNavClick(e, '/')} />}
-      badge={<AppHeaderBadge title={badgeTitle}>Runs locally · nothing uploaded</AppHeaderBadge>}
+      badge={<AppHeaderBadge title={badgeTitle}>Runs locally</AppHeaderBadge>}
       nav={
         <>
           <a href="/" aria-current={current === '/' ? 'page' : undefined} onClick={(e) => handleNavClick(e, '/')}>
