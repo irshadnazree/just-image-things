@@ -69,8 +69,8 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number)
 export type WebpEncoder = (imageData: ImageData, quality: number) => Promise<ArrayBuffer>
 
 async function defaultEncodeWebp(imageData: ImageData, quality: number): Promise<ArrayBuffer> {
-  const webp = await import('@jsquash/webp')
-  return webp.encode(imageData, { quality })
+  const { default: encode } = await import('@jsquash/webp/encode')
+  return encode(imageData, { quality })
 }
 
 /** Encode an HTML canvas to the requested format, falling back to WASM WebP when the browser emits PNG. */
