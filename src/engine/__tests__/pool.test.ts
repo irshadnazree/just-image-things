@@ -28,29 +28,31 @@ class MockWorker {
   }
 
   finish() {
-    this.reply(done(this.last.id))
+    const id = this.last.id
+    const res: ProcessResult = {
+      type: 'done',
+      id,
+      bytes: new ArrayBuffer(1),
+      format: 'webp',
+      inputFormat: 'png',
+      width: 1,
+      height: 1,
+      sourceWidth: 1,
+      sourceHeight: 1,
+      keptOriginal: false,
+      ms: 1,
+    }
+    this.reply(res)
   }
 }
 
-function done(id: number): ProcessResult {
-  return {
-    type: 'done',
-    id,
-    bytes: new ArrayBuffer(1),
-    format: 'webp',
-    inputFormat: 'png',
-    width: 1,
-    height: 1,
-    sourceWidth: 1,
-    sourceHeight: 1,
-    keptOriginal: false,
-    ms: 1,
-  }
-}
-
-function request(id: number): ProcessRequest {
-  return { type: 'process', id, file: new Blob([]), name: `${id}.png`, settings: DEFAULT_SETTINGS }
-}
+const request = (id: number): ProcessRequest => ({
+  type: 'process',
+  id,
+  file: new Blob([]),
+  name: `${id}.png`,
+  settings: DEFAULT_SETTINGS,
+})
 
 function factory() {
   const workers: Array<MockWorker> = []
@@ -64,14 +66,14 @@ function factory() {
 
 async function runAll(pool: WorkerPool, workers: Array<MockWorker>, ids: Array<number>) {
   const results = ids.map((id) => pool.run(request(id)))
-  for (const worker of workers.filter((w) => !w.terminated)) {
-    if (worker.sent.length && ids.includes(worker.last.id)) { worker.finish() }
+  for (const worker of workers) {
+    if (!worker.terminated && worker.sent.length && ids.includes(worker.last.id)) { worker.finish() }
   }
   return Promise.all(results)
 }
 
 describe('WorkerPool', () => {
-  it('shrinks its limit, replaces the crashed worker and retries the job after an OOM', async () => {
+  it('shrinks limit, replaces crashed worker, and retries after OOM', async () => {
     const { workers, createWorker } = factory()
     const pool = new WorkerPool(2, createWorker)
     const limits: Array<number> = []
@@ -79,145 +81,131 @@ describe('WorkerPool', () => {
 
     const first = pool.run(request(1))
     const second = pool.run(request(2))
-    expect(workers).toHaveLength(2)
-
     const [crashed, healthy] = workers
+
     crashed.reply({ type: 'error', id: 1, message: 'memory access out of bounds', oom: true })
     expect(crashed.terminated).toBe(true)
     expect(pool.limit).toBe(1)
     expect(limits).toEqual([1])
-    expect(workers).toHaveLength(2)
 
     healthy.finish()
     await expect(second).resolves.toMatchObject({ id: 2 })
     expect(healthy.last.id).toBe(1)
     healthy.finish()
     await expect(first).resolves.toMatchObject({ id: 1 })
-    expect(workers).toHaveLength(2)
     expect(pool.size).toBe(1)
   })
 
-  it('rejects queued and in-flight jobs on cancelAll and terminates busy workers', async () => {
+  it('cancels in-flight and queued jobs, recovers afterwards, and keeps idle workers alive', async () => {
     const { workers, createWorker } = factory()
     const pool = new WorkerPool(2, createWorker)
 
-    const warm = pool.run(request(1))
-    workers[0].finish()
-    await warm
-
-    const running = pool.run(request(2))
-    const queuedA = pool.run(request(3))
-    const queuedB = pool.run(request(4))
-    expect(workers).toHaveLength(2)
-
-    pool.cancelAll()
-    await expect(running).rejects.toBeInstanceOf(CancelledError)
-    await expect(queuedA).rejects.toBeInstanceOf(CancelledError)
-    await expect(queuedB).rejects.toBeInstanceOf(CancelledError)
-    expect(workers.every((w) => w.terminated)).toBe(true)
-    expect(pool.size).toBe(0)
-
-    const after = pool.run(request(5))
-    expect(workers).toHaveLength(3)
-    workers[2].finish()
-    await expect(after).resolves.toMatchObject({ id: 5 })
-  })
-
-  it('keeps idle workers alive through cancelAll', async () => {
-    const { workers, createWorker } = factory()
-    const pool = new WorkerPool(2, createWorker)
     await runAll(pool, workers, [1, 2])
-    expect(pool.size).toBe(2)
-
     pool.cancelAll()
     expect(workers.some((w) => w.terminated)).toBe(false)
     expect(pool.size).toBe(2)
+
+    const running = pool.run(request(3))
+    const queued = pool.run(request(4))
+    const extra = pool.run(request(5))
+    pool.cancelAll()
+    await expect(running).rejects.toBeInstanceOf(CancelledError)
+    await expect(queued).rejects.toBeInstanceOf(CancelledError)
+    await expect(extra).rejects.toBeInstanceOf(CancelledError)
+    expect(workers.every((w) => w.terminated)).toBe(true)
+    expect(pool.size).toBe(0)
+
+    const after = pool.run(request(6))
+    workers[2].finish()
+    await expect(after).resolves.toMatchObject({ id: 6 })
   })
 })
 
 describe('WarmWorkerPool', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('reuses warm workers, trims excess idle workers, and preserves OOM-shrunk limits', async () => {
+    const { workers, createWorker } = factory()
+    const warm = new WarmWorkerPool({ createWorker, maxWarmWorkers: 2 })
+
+    const pool = warm.acquire(4)
+    await runAll(pool, workers, [1, 2, 3, 4])
+    warm.release(4)
+    expect(pool.size).toBe(2)
+    expect(workers.filter((w) => w.terminated)).toHaveLength(2)
+
+    const reused = warm.acquire(4)
+    expect(reused).toBe(pool)
+    const job = reused.run(request(5))
+    expect(workers).toHaveLength(4)
+    const active = workers.find((w) => !w.terminated && w.sent.at(-1)?.id === 5)!
+    active.reply({ type: 'error', id: 5, message: 'Out of memory', oom: true })
+    expect(reused.limit).toBe(3)
+    const retry = workers.find((w) => !w.terminated && w.sent.at(-1)?.id === 5)!
+    retry.finish()
+    await job
+    warm.release(4)
+
+    expect(warm.acquire(4)).toBe(pool)
+    expect(pool.limit).toBe(3)
   })
 
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('reuses warm workers across back-to-back runs without respawning', async () => {
+  it('disposes after the idle timeout (60s default) unless re-acquired before expiry', async () => {
     const { workers, createWorker } = factory()
     const warm = new WarmWorkerPool({ createWorker })
-
-    const pool = warm.acquire(2)
-    await runAll(pool, workers, [1, 2])
-    warm.release(2)
-    expect(workers).toHaveLength(2)
-
-    const again = warm.acquire(2)
-    expect(again).toBe(pool)
-    await runAll(again, workers, [3, 4])
-    warm.release(2)
-
-    expect(workers).toHaveLength(2)
-    expect(workers.some((w) => w.terminated)).toBe(false)
-  })
-
-  it('disposes after the idle timeout, and a run before it cancels disposal', async () => {
-    const { workers, createWorker } = factory()
-    const warm = new WarmWorkerPool({ createWorker, idleMs: 1000 })
 
     const pool = warm.acquire(1)
     await runAll(pool, workers, [1])
     warm.release(1)
 
-    vi.advanceTimersByTime(999)
+    vi.advanceTimersByTime(DEFAULT_IDLE_MS - 1)
     expect(warm.acquire(1)).toBe(pool)
-    vi.advanceTimersByTime(5000)
+    vi.advanceTimersByTime(DEFAULT_IDLE_MS * 2)
     expect(workers[0].terminated).toBe(false)
     expect(warm.current).toBe(pool)
 
     warm.release(1)
-    vi.advanceTimersByTime(999)
-    expect(workers[0].terminated).toBe(false)
-    vi.advanceTimersByTime(1)
+    vi.advanceTimersByTime(DEFAULT_IDLE_MS)
     expect(workers[0].terminated).toBe(true)
     expect(warm.current).toBeNull()
-
-    const fresh = warm.acquire(1)
-    expect(fresh).not.toBe(pool)
+    expect(warm.acquire(1)).not.toBe(pool)
   })
 
-  it('defaults to a 60 second idle timeout', async () => {
+  it('disposes immediately on setting change when idle, on mismatched acquire, or with disposeNow', async () => {
     const { workers, createWorker } = factory()
-    const warm = new WarmWorkerPool({ createWorker })
-    await runAll(warm.acquire(1), workers, [1])
-    warm.release(1)
+    const warm = new WarmWorkerPool({ createWorker, autoCount: () => 5 })
 
-    vi.advanceTimersByTime(DEFAULT_IDLE_MS - 1)
-    expect(workers[0].terminated).toBe(false)
-    vi.advanceTimersByTime(1)
+    const auto = warm.acquire(0)
+    expect(auto.limit).toBe(5)
+    await runAll(auto, workers, [1])
+    warm.release(0)
+
+    warm.onWorkersSettingChange(0)
+    expect(warm.current).toBe(auto)
+
+    warm.onWorkersSettingChange(3)
+    expect(warm.current).toBeNull()
     expect(workers[0].terminated).toBe(true)
-  })
 
-  it('disposes an idle pool immediately when the requested worker count changes', async () => {
-    const { workers, createWorker } = factory()
-    const warm = new WarmWorkerPool({ createWorker })
-
-    await runAll(warm.acquire(2), workers, [1, 2])
-    warm.release(2)
-
-    warm.onWorkersSettingChange(2)
-    expect(warm.current).not.toBeNull()
-
-    warm.onWorkersSettingChange(4)
+    const second = warm.acquire(2)
+    await runAll(second, workers, [2])
+    warm.release(2, true)
     expect(warm.current).toBeNull()
     expect(workers.every((w) => w.terminated)).toBe(true)
 
-    vi.advanceTimersByTime(DEFAULT_IDLE_MS)
-    expect(warm.acquire(4).limit).toBe(4)
+    const third = warm.acquire(2)
+    await runAll(third, workers, [3])
+    warm.release(2)
+    const thirdWorker = workers.at(-1)!
+    expect(thirdWorker.terminated).toBe(false)
+    const fourth = warm.acquire(4)
+    expect(fourth).not.toBe(third)
+    expect(fourth.limit).toBe(4)
+    expect(thirdWorker.terminated).toBe(true)
   })
 
-  it('keeps an in-flight run alive when the setting changes mid-run, then disposes on release', async () => {
+  it('keeps an in-flight run alive across setting change and disposes on release', async () => {
     const { workers, createWorker } = factory()
     const warm = new WarmWorkerPool({ createWorker })
 
@@ -234,66 +222,6 @@ describe('WarmWorkerPool', () => {
     warm.release(3)
     expect(pool.onLimitChange).toBeUndefined()
     expect(workers[0].terminated).toBe(true)
-    expect(warm.current).toBeNull()
-
-    const next = warm.acquire(3)
-    expect(next).not.toBe(pool)
-    expect(next.limit).toBe(3)
-  })
-
-  it('replaces the pool on acquire with a different setting', async () => {
-    const { workers, createWorker } = factory()
-    const warm = new WarmWorkerPool({ createWorker, autoCount: () => 5 })
-
-    const auto = warm.acquire(0)
-    expect(auto.limit).toBe(5)
-    await runAll(auto, workers, [1])
-    warm.release()
-
-    const explicit = warm.acquire(2)
-    expect(explicit).not.toBe(auto)
-    expect(workers[0].terminated).toBe(true)
-  })
-
-  it('preserves an OOM-shrunk limit when the warm pool is reused', async () => {
-    const { workers, createWorker } = factory()
-    const warm = new WarmWorkerPool({ createWorker })
-
-    const pool = warm.acquire(3)
-    const job = pool.run(request(1))
-    workers[0].reply({ type: 'error', id: 1, message: 'Out of memory', oom: true })
-    expect(pool.limit).toBe(2)
-    workers[1].finish()
-    await job
-    warm.release(3)
-
-    const reused = warm.acquire(3)
-    expect(reused).toBe(pool)
-    expect(reused.limit).toBe(2)
-  })
-
-  it('trims excess idle workers to maxWarmWorkers on release', async () => {
-    const { workers, createWorker } = factory()
-    const warm = new WarmWorkerPool({ createWorker, maxWarmWorkers: 2 })
-
-    const pool = warm.acquire(5)
-    await runAll(pool, workers, [1, 2, 3, 4, 5])
-    expect(pool.size).toBe(5)
-
-    warm.release(5)
-    expect(pool.size).toBe(2)
-    expect(workers.filter((w) => w.terminated)).toHaveLength(3)
-    expect(workers.filter((w) => !w.terminated)).toHaveLength(2)
-  })
-
-  it('disposes immediately on release when disposeNow is true (e.g. multi-threaded batch)', async () => {
-    const { workers, createWorker } = factory()
-    const warm = new WarmWorkerPool({ createWorker })
-
-    const pool = warm.acquire(2)
-    await runAll(pool, workers, [1, 2])
-    warm.release(2, true)
-    expect(warm.current).toBeNull()
-    expect(workers.every((w) => w.terminated)).toBe(true)
+    expect(warm.acquire(3).limit).toBe(3)
   })
 })

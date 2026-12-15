@@ -8,73 +8,51 @@ describe('AsyncQueue and ZipSink backpressure failure propagation', () => {
     await queue.push(2)
     await queue.push(3)
 
-    const blockedPush = queue.push(4)
-    const diskError = new Error('Disk full')
-    queue.fail(diskError)
+    const blocked = queue.push(4)
+    queue.fail(new Error('Disk full'))
 
-    await expect(blockedPush).rejects.toThrow('Disk full')
+    await expect(blocked).rejects.toThrow('Disk full')
     await expect(queue.push(5)).rejects.toThrow('Disk full')
   })
 
-  it('unblocks ZipSink.write when createWritable rejects while queue is full', async () => {
+  it('unblocks ZipSink.write on createWritable rejection and mid-archive pipeTo failure', async () => {
     let rejectWritable: ((err: Error) => void) | null = null
-    const fakeHandle = {
+    const pendingHandle = {
       createWritable: () =>
         new Promise<FileSystemWritableFileStream>((_resolve, reject) => {
           rejectWritable = reject
         }),
     } as unknown as FileSystemFileHandle
 
-    const sink = ZipSink.fromHandle('frames.zip', fakeHandle)
-
-    const writes: Array<Promise<unknown>> = []
-    for (let i = 0; i < 6; i++) {
-      writes.push(sink.write(`frame-${i}.png`, new Uint8Array([i, 1, 2, 3]).buffer))
-    }
-
+    const sink1 = ZipSink.fromHandle('frames.zip', pendingHandle)
+    const writes = Array.from({ length: 6 }, (_, i) => sink1.write(`frame-${i}.png`, new Uint8Array([i, 1, 2, 3]).buffer))
     await Promise.resolve()
     ;(rejectWritable as ((err: Error) => void) | null)?.(new Error('Permission denied'))
 
-    const settled = await Promise.allSettled(writes)
-    expect(settled.some((r) => r.status === 'rejected')).toBe(true)
-    await expect(sink.write('late.png', new Uint8Array([9]).buffer)).rejects.toThrow('Permission denied')
-    await expect(sink.finish()).rejects.toThrow('Permission denied')
-  })
+    expect((await Promise.allSettled(writes)).some((r) => r.status === 'rejected')).toBe(true)
+    await expect(sink1.write('late.png', new Uint8Array([9]).buffer)).rejects.toThrow('Permission denied')
+    await expect(sink1.finish()).rejects.toThrow('Permission denied')
 
-  it('unblocks ZipSink.write when pipeTo fails mid-archive', async () => {
-    let chunkCount = 0
-    const fakeWritable = new WritableStream<Uint8Array>({
+    const failingWritable = new WritableStream<Uint8Array>({
       write() {
-        chunkCount += 1
-        if (chunkCount >= 1) {
-          throw new Error('Quota exceeded')
-        }
+        throw new Error('Quota exceeded')
       },
     }) as unknown as FileSystemWritableFileStream
+    const sink2 = ZipSink.fromHandle('frames.zip', {
+      createWritable: () => Promise.resolve(failingWritable),
+    } as unknown as FileSystemFileHandle)
 
-    const fakeHandle = {
-      createWritable: () => Promise.resolve(fakeWritable),
-    } as unknown as FileSystemFileHandle
-
-    const sink = ZipSink.fromHandle('frames.zip', fakeHandle)
-
-    let caught: unknown = null
-    try {
+    await expect(async () => {
       for (let i = 0; i < 12; i++) {
-        await sink.write(`frame-${i}.png`, new Uint8Array(64).buffer)
+        await sink2.write(`frame-${i}.png`, new Uint8Array(64).buffer)
       }
-      await sink.finish()
-    } catch (error) {
-      caught = error
-    }
-
-    expect(caught).toBeInstanceOf(Error)
-    expect((caught as Error).message).toContain('Quota exceeded')
+      await sink2.finish()
+    }).rejects.toThrow(/Quota exceeded/)
   })
 })
 
 describe('MemorySink', () => {
-  it('collects outputs in memory without downloading', async () => {
+  it('collects outputs in memory and clears them on abort', async () => {
     const sink = new MemorySink()
     expect(sink.kind).toBe('none')
     const a = new Uint8Array([1, 2, 3]).buffer
@@ -89,11 +67,7 @@ describe('MemorySink', () => {
       { path: 'dir/a.webp', data: a },
       { path: 'b.webp', data: b },
     ])
-  })
 
-  it('drops everything on abort', async () => {
-    const sink = new MemorySink()
-    await sink.write('a.png', new ArrayBuffer(4))
     sink.abort()
     expect(sink.size).toBe(0)
     expect(sink.entries()).toEqual([])
