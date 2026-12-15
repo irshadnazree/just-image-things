@@ -1,11 +1,11 @@
 import { useEffect } from 'react'
-import App from './App.tsx'
-import GeneratePage from './GeneratePage.tsx'
-import NotFoundPage from './NotFoundPage.tsx'
-import VideoFramesPage from './VideoFramesPage.tsx'
-import { syncWebMcpForRoute } from './app/agent-api'
-import { isGeneratePath, isHomePath, isVideoFramesPath, usePathname } from './app/router'
-import { applyRouteSeo } from './app/seo'
+import ConvertPage from './features/convert/ConvertPage.tsx'
+import GeneratePage from './features/generate/GeneratePage.tsx'
+import NotFoundPage from './features/not-found/NotFoundPage.tsx'
+import VideoFramesPage from './features/video-frames/VideoFramesPage.tsx'
+import { syncWebMcpForRoute } from './agent/agent-api'
+import { isGeneratePath, isHomePath, isVideoFramesPath, usePathname } from './shared/lib/router'
+import { applyRouteSeo } from './shared/lib/seo'
 
 export function Router() {
   const pathname = usePathname()
@@ -19,5 +19,5 @@ export function Router() {
   if (isGeneratePath(pathname)) { return <GeneratePage /> }
   if (isVideoFramesPath(pathname)) { return <VideoFramesPage /> }
   if (!isHomePath(pathname)) { return <NotFoundPage /> }
-  return <App />
+  return <ConvertPage />
 }

@@ -1,8 +1,8 @@
 import { parseArgs } from 'node:util'
-import { applyFlags, BOOLEAN_FLAGS, STRING_FLAGS, UsageError } from '../src/lib/flags.ts'
-import type { FlagValues } from '../src/lib/flags.ts'
-import { BUILTIN_PRESETS, DEFAULT_SETTINGS, ICO_SIZES } from '../src/lib/settings.ts'
-import type { Settings } from '../src/lib/settings.ts'
+import { applyFlags, BOOLEAN_FLAGS, STRING_FLAGS, UsageError } from '../src/shared/lib/flags.ts'
+import type { FlagValues } from '../src/shared/lib/flags.ts'
+import { BUILTIN_PRESETS, DEFAULT_SETTINGS, ICO_SIZES } from '../src/shared/lib/settings.ts'
+import type { Settings } from '../src/shared/lib/settings.ts'
 
 export const HELP = `just-image-things agent CLI
 

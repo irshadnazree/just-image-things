@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { AGENT_TOKEN_HEADER } from '../src/agent/protocol.ts'
 import type { AgentEvent, AgentJob, AgentWriteReply } from '../src/agent/protocol.ts'
-import { isJunkFile, isSupportedName } from '../src/lib/formats.ts'
-import type { ConflictPolicy } from '../src/lib/settings.ts'
+import { isJunkFile, isSupportedName } from '../src/shared/lib/formats.ts'
+import type { ConflictPolicy } from '../src/shared/lib/settings.ts'
 import { HELP, parseCli, UsageError } from './options.ts'
 import type { CliOptions } from './options.ts'
 
@@ -86,9 +86,10 @@ const SITE_SOURCES = [
   '.env.agent',
   '.env.agent.local',
   'src/agent',
-  'src/app',
-  'src/lib',
-  'src/worker',
+  'src/engine',
+  'src/shared',
+  'src/features/convert',
+  'src/features/generate',
 ]
 
 const isTestPath = (name: string) => name === '__tests__' || /\.(test|spec)\.[cm]?[jt]sx?$/.test(name)

@@ -1,7 +1,7 @@
-import { runBatch } from '../app/batch'
-import { WorkerPool, autoWorkerCount } from '../app/pool'
-import type { Sink, WriteOutcome } from '../app/sinks'
-import { DEFAULT_SETTINGS, mergeSettings } from '../lib/settings'
+import { runBatch } from '../features/convert/batch'
+import { WorkerPool, autoWorkerCount } from '../engine/pool'
+import type { Sink, WriteOutcome } from '../shared/lib/sinks'
+import { DEFAULT_SETTINGS, mergeSettings } from '../shared/lib/settings'
 import { AGENT_TOKEN_HEADER } from './protocol'
 import type { AgentEvent, AgentJob, AgentWriteReply } from './protocol'
 

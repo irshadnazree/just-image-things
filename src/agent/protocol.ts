@@ -1,5 +1,5 @@
-import type { EncodableFormat } from '../lib/formats.ts'
-import type { Settings } from '../lib/settings.ts'
+import type { EncodableFormat } from '../shared/lib/formats.ts'
+import type { Settings } from '../shared/lib/settings.ts'
 
 /** What the CLI hands the page: settings plus the files to fetch, in processing order. */
 export interface AgentJob {
