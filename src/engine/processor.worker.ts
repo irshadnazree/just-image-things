@@ -6,7 +6,6 @@ import { targetSize } from './target-size'
 import type { Settings } from '../shared/lib/settings'
 import { decodeImageWithBitmap, decodeToBitmap } from './decode'
 import { encodeImage, warmupEncoder } from './encode'
-import { runGenerate } from '../features/generate/worker/generate'
 import { resizeImage } from './resize'
 import type { ErrorResult, PreviewRequest, PreviewResult, ProcessRequest, ProcessResult, WorkerRequest } from './protocol'
 
@@ -392,6 +391,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (req.type === 'generate') {
       clearPreviewCaches()
+      const { runGenerate } = await import('../features/generate/worker/generate')
       await runGenerate(req)
     } else {
       if (req.type === 'process') { clearPreviewCaches() }
