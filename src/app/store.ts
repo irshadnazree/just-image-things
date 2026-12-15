@@ -1,13 +1,16 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { FORMAT_BY_ID } from '../lib/formats'
 import type { EncodableFormat } from '../lib/formats'
 import { DEFAULT_SETTINGS, mergeSettings } from '../lib/settings'
 import type { Preset, Settings } from '../lib/settings'
-import { runBatch } from './batch'
+import { chooseThreading, runBatch } from './batch'
 import { commonRoot } from './intake'
 import type { IntakeFile } from './intake'
-import { WorkerPool, autoWorkerCount } from './pool'
-import { FilesSink, FolderSink, ZipSink, ensureWritable, pickOutputFolder, supportsFolderOutput } from './sinks'
+import { WarmWorkerPool } from './pool'
+import type { WorkerPool } from './pool'
+import { encodeInline } from './agent-io'
+import { FilesSink, FolderSink, MemorySink, ZipSink, ensureWritable, pickOutputFolder, supportsFolderOutput } from './sinks'
 import type { Sink } from './sinks'
 
 export type ItemStatus = 'idle' | 'queued' | 'processing' | 'done' | 'skipped' | 'error'
@@ -29,8 +32,8 @@ export interface Item {
 export interface RunReport {
   ok: boolean
   cancelled: boolean
-  /** Where the results went: individual downloads, a downloaded zip, or a picked folder. */
-  saved: { to: 'downloads' | 'zip' | 'folder'; name?: string }
+  /** Where the results went: individual downloads, a downloaded zip, a picked folder, or nowhere (`save: "none"`, returned inline). */
+  saved: { to: 'downloads' | 'zip' | 'folder' | 'none'; name?: string }
   total: number
   failed: number
   bytesIn: number
@@ -46,6 +49,10 @@ export interface RunReport {
     size?: number
     keptOriginal?: boolean
     error?: string
+    /** With `save: "none"`: the output's MIME type and its bytes as a `data:` URL (≤256 KB) or a `blob:` URL. */
+    mime?: string
+    dataUrl?: string
+    blobUrl?: string
   }>
 }
 
@@ -99,15 +106,18 @@ interface State {
   useLinkSettings: (settings: Settings) => void
   /**
    * Run the batch. With `save`, scripted callers skip the folder and save pickers:
-   * `files` downloads each image, `zip` downloads one archive.
+   * `files` downloads each image, `zip` downloads one archive, `none` keeps outputs in
+   * memory and returns them inline in the report. An aborted `signal` stops the run before it
+   * starts (e.g. while the zip sink is being created) and resolves `null`.
    */
-  start: (opts?: { save?: 'files' | 'zip' }) => Promise<RunReport | null>
+  start: (opts?: { save?: 'files' | 'zip' | 'none'; signal?: AbortSignal }) => Promise<RunReport | null>
   setSettingsOpen: (open: boolean) => void
   cancel: () => void
 }
 
 let nextId = 1
 let activePool: WorkerPool | null = null
+const warmPool = new WarmWorkerPool()
 let activeSink: Sink | null = null
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -156,6 +166,7 @@ export const useStore = create<State>()(
       useLinkSettings(settings) {
         const saved = get().linkSettings?.saved ?? get().settings
         set({ settings, linkSettings: { saved } })
+        warmPool.onWorkersSettingChange(settings.workers)
       },
 
       setSettingsOpen(open) {
@@ -198,6 +209,7 @@ export const useStore = create<State>()(
         const next = structuredClone(get().settings)
         fn(next)
         set({ settings: next })
+        warmPool.onWorkersSettingChange(next.workers)
       },
 
       applyPreset(preset) {
@@ -226,10 +238,13 @@ export const useStore = create<State>()(
         const settings = structuredClone(state.settings)
         const items = state.items
 
+        const memory = opts.save === 'none' ? new MemorySink() : null
         // WARNING: pickers need the click's user activation, so they must run before anything else is awaited.
         let sink: Sink
         try {
-          if (opts.save === 'files') {
+          if (memory) {
+            sink = memory
+          } else if (opts.save === 'files') {
             sink = new FilesSink()
           } else if (opts.save === 'zip') {
             sink = await ZipSink.create(zipName(items), false)
@@ -250,8 +265,12 @@ export const useStore = create<State>()(
         } catch {
           return null
         }
+        if (opts.signal?.aborted) {
+          sink.abort()
+          return null
+        }
 
-        const pool = new WorkerPool(settings.workers || autoWorkerCount())
+        const pool = warmPool.acquire(settings.workers)
         activePool = pool
         activeSink = sink
         const stats: RunStats = {
@@ -281,48 +300,58 @@ export const useStore = create<State>()(
           set({ stats: { ...stats } })
         }
 
-        const batch = runBatch(
-          items.map((i) => ({ relPath: i.relPath, name: i.file.name, file: i.file })),
-          settings,
-          pool,
-          sink,
-          {
-            onStart: (index) => patchItem(items[index].id, { status: 'processing' }),
-            onDone: (index, out) => {
-              const item = items[index]
-              stats.done += 1
-              stats.bytesIn += item.file.size
-              stats.bytesOut += out.skipped ? item.file.size : out.size
-              patchItem(item.id, {
-                status: out.skipped ? 'skipped' : 'done',
-                outSize: out.size,
-                outPath: out.path,
-                outFormat: out.format,
-                width: out.width,
-                height: out.height,
-                kept: out.kept,
-                error: out.skipped ? 'A file with this name already exists' : undefined,
-              })
-              pushStats()
+        let cancelled = false
+        const usedMt = chooseThreading(settings, items.length, pool.limit).mtThreads > 1
+        try {
+          const batch = runBatch(
+            items.map((i) => ({ relPath: i.relPath, name: i.file.name, file: i.file })),
+            settings,
+            pool,
+            sink,
+            {
+              onStart: (index) => patchItem(items[index].id, { status: 'processing' }),
+              onDone: (index, out) => {
+                const item = items[index]
+                stats.done += 1
+                stats.bytesIn += item.file.size
+                stats.bytesOut += out.skipped ? item.file.size : out.size
+                patchItem(item.id, {
+                  status: out.skipped ? 'skipped' : 'done',
+                  outSize: out.size,
+                  outPath: out.path,
+                  outFormat: out.format,
+                  width: out.width,
+                  height: out.height,
+                  kept: out.kept,
+                  error: out.skipped ? 'A file with this name already exists' : undefined,
+                })
+                pushStats()
+              },
+              onError: (index, message) => {
+                stats.failed += 1
+                patchItem(items[index].id, { status: 'error', error: message })
+                pushStats()
+              },
+              onCancelled: (index) => patchItem(items[index].id, { status: 'idle' }),
             },
-            onError: (index, message) => {
-              stats.failed += 1
-              patchItem(items[index].id, { status: 'error', error: message })
-              pushStats()
-            },
-            onCancelled: (index) => patchItem(items[index].id, { status: 'idle' }),
-          },
-        )
-        cancelHook = batch.cancel
-
-        const { cancelled } = await batch.done
-        pool.dispose()
-        activePool = null
-        cancelHook = null
+          )
+          cancelHook = batch.cancel
+          cancelled = (await batch.done).cancelled
+        } catch (error) {
+          activeSink = null
+          sink.abort()
+          flushPatches()
+          set({ running: false })
+          throw error
+        } finally {
+          activePool = null
+          cancelHook = null
+          warmPool.release(get().settings.workers, usedMt)
+        }
 
         let notice: string | null = null
         if (cancelled) {
-          sink.abort()
+          if (!memory) { sink.abort() }
           notice = 'Cancelled.'
         } else {
           try {
@@ -343,7 +372,14 @@ export const useStore = create<State>()(
         set({ running: false, stats: { ...stats }, notice })
 
         const finished = get().items
-        return {
+        const inline = (item: Item) => {
+          if (!memory || item.status !== 'done' || !item.outPath) { return {} }
+          const data = memory.get(item.outPath)
+          if (!data) { return {} }
+          const mime = item.outFormat ? FORMAT_BY_ID[item.outFormat].mime : 'application/octet-stream'
+          return { mime, ...encodeInline(data, mime) }
+        }
+        const report: RunReport = {
           ok: !cancelled && stats.failed === 0,
           cancelled,
           saved:
@@ -351,7 +387,9 @@ export const useStore = create<State>()(
               ? { to: 'zip', name: zipName(items) }
               : sink.kind === 'folder'
                 ? { to: 'folder', name: get().outputFolder?.name }
-                : { to: 'downloads' },
+                : sink.kind === 'none'
+                  ? { to: 'none' }
+                  : { to: 'downloads' },
           total: stats.total,
           failed: stats.failed,
           bytesIn: stats.bytesIn,
@@ -367,14 +405,17 @@ export const useStore = create<State>()(
             size: i.outSize,
             keptOriginal: i.kept || undefined,
             error: i.error,
+            ...inline(i),
           })),
         }
+        memory?.abort()
+        return report
       },
 
       cancel() {
         cancelHook?.()
         activePool?.cancelAll()
-        activeSink?.abort()
+        if (activeSink?.kind !== 'none') { activeSink?.abort() }
       },
     }),
     {

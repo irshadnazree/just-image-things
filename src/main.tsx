@@ -5,18 +5,12 @@ import './index.css'
 import { Router } from './Router.tsx'
 import { installAgentApi } from './app/agent-api'
 
-const agentToken = new URLSearchParams(location.search).get('agent')
 const root = document.getElementById('root')
 if (!root) { throw new Error('Missing #root element') }
 
-if (agentToken) {
-  const { runAgent } = await import('./agent/runner')
-  await runAgent(agentToken, root)
-} else {
-  installAgentApi()
-  createRoot(root).render(
-    <StrictMode>
-      <Router />
-    </StrictMode>,
-  )
-}
+installAgentApi()
+createRoot(root).render(
+  <StrictMode>
+    <Router />
+  </StrictMode>,
+)

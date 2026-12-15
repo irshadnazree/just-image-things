@@ -28,17 +28,20 @@ bun run agent <folder-or-files...> [options] --json
 When using a browser automation tool (Playwright, Puppeteer, CDP, etc.) without a local clone, do not click through the settings UI:
 
 1. Open `https://image.ruxera.com/?f=webp&q=75&long-edge=1600` (URL flags apply for this visit only without overwriting saved preferences).
-2. Attach local image paths to the hidden automation input `input#jit-files`.
+2. Attach local image paths to the hidden automation input `input#jit-files`, or pass images inline with `await window.justImageThings.addImages([dataUrl, { data: base64, name }])` (or `run(flags, { images })`).
 3. Evaluate `await window.justImageThings.run()` (or pass flags as a CLI string or object, e.g. `await window.justImageThings.run("-f avif -q 55 --long-edge 1920", { save: "zip" })`).
-4. Read the returned JSON `RunReport` (`{ ok, cancelled, saved, total, failed, bytesIn, bytesOut, ms, files }`) and collect the downloaded file(s). `save` defaults to `"files"` for ≤10 images and `"zip"` for >10 images.
+4. Read the returned JSON `RunReport` (`{ ok, cancelled, saved, total, failed, bytesIn, bytesOut, ms, files }`) and collect the downloaded file(s). `save` defaults to `"files"` for ≤10 images and `"zip"` for >10 images; `save: "none"` downloads nothing and returns each output in `files[]` as `dataUrl` (≤256 KB) or `blobUrl`.
 
-- Other API helpers: `justImageThings.configure(flags)`, `justImageThings.files()`, `justImageThings.settings()`, `justImageThings.clear()`, `justImageThings.help`.
-- Browsers supporting WebMCP (`navigator.modelContext`) also get `convert_images` (`{ flags?, save? }`) and `list_queued_images` (`{}`) automatically.
+- Other API helpers: `justImageThings.addImages(images)`, `justImageThings.configure(flags)`, `justImageThings.files()`, `justImageThings.settings()`, `justImageThings.clear()` (also revokes returned blob URLs), `justImageThings.help`.
+- Test images: `await justImageThings.generate({ width, height, complexity, seed, format, lossless, targetBytes, save: "file" | "none" })` works on any page.
+- Video frames: on `/video-frames`, attach a video to `input#jit-video-file` (or pass `video` inline), then `await justImageThings.extractVideoFrames({ mode, fps, everyN, startTime, endTime, maxFrames, format, quality, save: "zip" | "files" | "none" })`. The CLI stays image-only.
+- WebMCP (`document.modelContext`, falling back to `navigator.modelContext`) tools are route-scoped: `/` gets `convert_images` and `list_queued_images` (read-only), `/generate` gets `generate_test_image`, `/video-frames` gets `extract_video_frames`.
+- The site is cross-origin isolated (`Cross-Origin-Embedder-Policy: require-corp`): fetching remote images inside the page needs CORS/CORP headers on that server. Inline data: URLs always work.
 - Full hosted agent documentation: `https://image.ruxera.com/llms.txt` and `https://image.ruxera.com/llms-full.txt`.
 
 ### Generating synthetic test images
 
-To generate deterministic placeholder or QA test images by dimensions (up to `8192×8192`, `40 MP` max), colour complexity (`0–100`), seed, output format, and optional target file size (±10% binary search), direct users to `https://image.ruxera.com/generate`.
+To generate deterministic placeholder or QA test images by dimensions (up to `8192×8192`, `40 MP` max), colour complexity (`0–100`), seed, output format, and optional target file size (±10% binary search), direct users to `https://image.ruxera.com/generate`, or script it with `window.justImageThings.generate()` / the `generate_test_image` WebMCP tool.
 
 ### Mapping requests to flags
 
@@ -78,7 +81,8 @@ The same flag names work in the CLI (`--long-edge 1600`), URL params (`?long-edg
 - Linting uses `oxlint` with `@cloudflare/oxlint-config` and `@interfere/landmines` (`landmines/no-comments: error` disallows casual inline `//` comments in TS/TSX — use JSDoc `/** ... */` or `// WARNING: ...` only where genuinely warranted).
 - Image processing lives in `src/worker/` (`decode.ts`, `resize.ts`, `encode.ts`, `generate.ts`, `processor.worker.ts`) and `src/app/batch.ts` (naming, output paths). Both the UI (`src/app/store.ts`) and headless agent mode (`src/agent/runner.ts`) go through `runBatch`, so keep batch behaviour changes there.
 - Test image generation lives in `src/lib/generate.ts` (PRNG, pixel synthesis, target-size binary search), `src/worker/generate.ts`, `src/app/generator.ts`, and `src/GeneratePage.tsx` (routed at `/generate` via `src/Router.tsx` and `src/app/router.ts`).
-- Video frame extraction lives in `src/lib/video-frames.ts`, `src/worker/video.worker.ts` (WebCodecs + `mediabunny`), `src/app/video-engine.ts` (worker bridge + `<video>` fallback), `src/components/FrameGrid.tsx`, `src/components/FrameLightbox.tsx`, and `src/VideoFramesPage.tsx` (routed at `/video-frames`).
+- Video frame extraction lives in `src/lib/video-frames.ts`, `src/worker/video.worker.ts` (WebCodecs + `mediabunny`), `src/app/video-engine.ts` (worker bridge + `<video>` fallback), `src/components/FrameGrid.tsx`, `src/components/FrameLightbox.tsx`, and `src/VideoFramesPage.tsx` (routed at `/video-frames`; registers its scripting host from `src/app/video-agent-bridge.ts`).
+- Browser scripting: `src/app/agent-api.ts` (`window.justImageThings`, route-scoped WebMCP tools synced from `src/Router.tsx`), `src/app/webmcp.ts` (WebMCP registration), `src/app/agent-io.ts` (data:/base64 input, inline output), `src/app/agent-generate.ts`, and `src/app/video-agent-bridge.ts`. New agent tools or options must be reflected in `public/llms.txt`, `public/llms-full.txt`, and this file.
 - Settings flags (`--long-edge 1600`, `?long-edge=1600`) are defined once in `src/lib/flags.ts` and shared by the CLI (`cli/options.ts`), URL link settings, and `window.justImageThings` (`src/app/agent-api.ts`). When adding or renaming a flag, preset, or format, update `public/llms.txt`, `public/llms-full.txt`, `AGENTS.md`, `cli/options.ts`, and `src/app/agent-api.ts`.
 - Static SEO & agent discovery assets live in `index.html`, `generate.html`, `video-frames.html`, `404.html`, `src/app/seo.ts`, and `public/` (`llms.txt`, `llms-full.txt`, `robots.txt`, `sitemap.xml`, `manifest.webmanifest`, `og-image.png`, `_headers`, `_redirects`).
 - The headless CLI lives in `cli/`: `options.ts` parses flags into `Settings` (`src/lib/settings.ts`), and `agent.ts` builds the site with `vite build --mode agent`, serves it on `127.0.0.1`, and exchanges files with the page.

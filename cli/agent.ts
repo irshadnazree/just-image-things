@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import type { Stats } from 'node:fs'
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -74,21 +74,41 @@ function defaultOutDir(paths: Array<string>): string {
   return join(dirname(first), 'images_processed')
 }
 
+const SITE_SOURCES = [
+  'agent.html',
+  'vite.config.ts',
+  'package.json',
+  'bun.lock',
+  'tsconfig.json',
+  'tsconfig.app.json',
+  '.env',
+  '.env.local',
+  '.env.agent',
+  '.env.agent.local',
+  'src/agent',
+  'src/app',
+  'src/lib',
+  'src/worker',
+]
+
+const isTestPath = (name: string) => name === '__tests__' || /\.(test|spec)\.[cm]?[jt]sx?$/.test(name)
+
 function newestMtime(path: string): number {
   if (!existsSync(path)) { return 0 }
   const st = statSync(path)
   if (!st.isDirectory()) { return st.mtimeMs }
   let newest = st.mtimeMs
-  for (const entry of readdirSync(path)) { newest = Math.max(newest, newestMtime(join(path, entry))) }
+  for (const entry of readdirSync(path)) {
+    if (!isTestPath(entry)) { newest = Math.max(newest, newestMtime(join(path, entry))) }
+  }
   return newest
 }
 
 function ensureSite(force: boolean) {
-  const index = join(SITE_DIR, 'index.html')
-  if (!force && existsSync(index)) {
-    const sources = ['src', 'public', 'index.html', 'vite.config.ts', 'package.json', 'bun.lock']
-    const newest = Math.max(...sources.map((s) => newestMtime(join(ROOT, s))))
-    if (newest <= statSync(index).mtimeMs) { return }
+  const entry = join(SITE_DIR, 'agent.html')
+  if (!force && existsSync(entry)) {
+    const newest = Math.max(...SITE_SOURCES.map((s) => newestMtime(join(ROOT, s))))
+    if (newest <= statSync(entry).mtimeMs) { return }
   }
   log('Building the site for agent mode…')
   const vite = join(ROOT, 'node_modules/vite/bin/vite.js')
@@ -146,7 +166,33 @@ function findBrowser(explicit?: string): string | null {
   return candidates.find((c) => existsSync(c)) ?? null
 }
 
-function launchBrowser(bin: string, url: string, headed: boolean): { proc: ChildProcess; cleanup: () => void } {
+const BROWSER_TERM_WAIT_MS = 2000
+const BROWSER_KILL_WAIT_MS = 1000
+
+function waitForExit(proc: ChildProcess, ms: number): Promise<boolean> {
+  if (proc.exitCode !== null || proc.signalCode !== null) { return Promise.resolve(true) }
+  return new Promise((done) => {
+    const onExit = () => {
+      clearTimeout(timer)
+      done(true)
+    }
+    const timer = setTimeout(() => {
+      proc.off('exit', onExit)
+      done(false)
+    }, ms)
+    proc.once('exit', onExit)
+  })
+}
+
+async function stopBrowser(proc: ChildProcess): Promise<void> {
+  if (proc.pid === undefined || proc.exitCode !== null || proc.signalCode !== null) { return }
+  try { proc.kill() } catch { return }
+  if (await waitForExit(proc, BROWSER_TERM_WAIT_MS)) { return }
+  try { proc.kill('SIGKILL') } catch { return }
+  await waitForExit(proc, BROWSER_KILL_WAIT_MS)
+}
+
+function launchBrowser(bin: string, url: string, headed: boolean): { proc: ChildProcess; cleanup: () => Promise<void> } {
   const profile = mkdtempSync(join(tmpdir(), 'jit-agent-'))
   const args = [
     `--user-data-dir=${profile}`,
@@ -163,12 +209,20 @@ function launchBrowser(bin: string, url: string, headed: boolean): { proc: Child
     url,
   ]
   const proc = spawn(bin, args, { stdio: 'ignore' })
+  let cleaning: Promise<void> | undefined
   return {
     proc,
     cleanup: () => {
-      if (proc.exitCode === null) { proc.kill() }
-      // WARNING: Chrome may still hold files for a moment after being killed.
-      setTimeout(() => rmSync(profile, { recursive: true, force: true }), 500).unref()
+      cleaning ??= (async () => {
+        await stopBrowser(proc)
+        try {
+          // WARNING: Chrome helper processes may still hold profile files briefly after the main process exits.
+          await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+        } catch (error) {
+          log(`Warning: could not remove temporary browser profile ${profile}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      })()
+      return cleaning
     },
   }
 }
@@ -302,7 +356,7 @@ const staticCache = new Map<string, { body: Buffer; contentType: string; cacheCo
 
 async function serveStatic(pathname: string, res: ServerResponse) {
   let file = resolve(SITE_DIR, `.${decodeURIComponent(pathname)}`)
-  if (!file.startsWith(SITE_DIR + sep) || !existsSync(file) || statSync(file).isDirectory()) { file = join(SITE_DIR, 'index.html') }
+  if (!file.startsWith(SITE_DIR + sep) || !existsSync(file) || statSync(file).isDirectory()) { file = join(SITE_DIR, 'agent.html') }
   let entry = staticCache.get(file)
   if (!entry) {
     const isAsset = file.startsWith(join(SITE_DIR, 'assets') + sep)
@@ -513,16 +567,16 @@ async function run(opts: CliOptions): Promise<number> {
   try {
     process.once('SIGINT', onSignal)
     process.once('SIGTERM', onSignal)
-    browser = launchBrowser(browserBin, `http://127.0.0.1:${port}/?agent=${token}`, opts.headed)
+    browser = launchBrowser(browserBin, `http://127.0.0.1:${port}/agent.html?agent=${token}`, opts.headed)
     browser.proc.on('exit', (code) => settle({ ok: false, message: `The browser exited unexpectedly (code ${code}).` }))
     browser.proc.on('error', (err) => settle({ ok: false, message: `Could not start ${browserBin}: ${err.message}` }))
     result = await outcome
   } finally {
     clearTimeout(loadTimer)
     clearInterval(watchdog)
+    await browser?.cleanup()
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
-    browser?.cleanup()
     server.closeAllConnections()
     server.close()
   }

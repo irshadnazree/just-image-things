@@ -41,7 +41,15 @@ Agents with browser automation tools (Playwright, Puppeteer, CDP, T3 Code previe
    https://image.ruxera.com/?f=webp&q=75&long-edge=1600
    ```
    Link settings apply to that visit only and never overwrite a visitor's saved `localStorage` preferences.
-2. **Attach files** to the hidden file input `input#jit-files` (or any `<input type="file">` on the page) using your browser tool's file-upload action. You can pass multiple file paths at once.
+2. **Attach files** to the hidden file input `input#jit-files` (or any `<input type="file">` on the page) using your browser tool's file-upload action. You can pass multiple file paths at once. Without file-upload access, pass images inline instead:
+   ```js
+   await window.justImageThings.addImages([
+     "data:image/png;base64,iVBORw0KGgo...",
+     { data: "<raw base64>", name: "photo.jpg" },
+     { data: "data:image/svg+xml,%3Csvg ...%3E", name: "logo.svg" }
+   ])
+   ```
+   Each entry is a data: URL (base64 or percent-encoded) or `{ data, name?, mime? }` where `data` is a data: URL or raw base64 (URL-safe base64 is accepted). Missing names are generated with an extension inferred from the MIME type or the file's magic bytes.
 3. **Run the batch** via JavaScript evaluation:
    ```js
    await window.justImageThings.run()
@@ -58,13 +66,16 @@ Agents with browser automation tools (Playwright, Puppeteer, CDP, T3 Code previe
 
 | Member | Signature / Value | Description |
 |---|---|---|
-| `version` | `1` | API version number. |
+| `version` | `2` | API version number (2 added `addImages`, `generate`, `extractVideoFrames`, `save: "none"`). |
 | `help` | `string` | Plain-text reference string of usage and flags. |
 | `configure(flags)` | `(flags: string \| Record<string, string \| number \| boolean \| undefined>) => Settings` | Applies flags (starting from defaults, keeping current `output` & `workers`) for this visit only. Returns resolved `Settings`. |
-| `run(flags?, opts?)` | `(flags?: string \| object, opts?: { save?: "files" \| "zip", clear?: boolean }) => Promise<RunReport>` | Optionally applies `flags`, processes all queued files, triggers browser download(s), and resolves to `RunReport`. If `opts.save` is omitted, defaults to `"files"` for ≤10 queued images and `"zip"` for >10 queued images. Pass `{ clear: true }` to empty the queue afterward. |
+| `run(flags?, opts?)` | `(flags?: string \| object, opts?: { save?: "files" \| "zip" \| "none", clear?: boolean, images?: InlineImage \| InlineImage[], signal?: AbortSignal }) => Promise<RunReport>` | Optionally applies `flags`, queues `opts.images`, processes all queued files, and resolves to `RunReport`. `"files"`/`"zip"` trigger browser download(s); `"none"` downloads nothing and returns each output inline in `files[]`. If `opts.save` is omitted, defaults to `"files"` for ≤10 queued images and `"zip"` for >10 queued images. Pass `{ clear: true }` to empty the queue afterward; aborting `signal` cancels the run. |
+| `addImages(images)` | `(images: InlineImage \| InlineImage[]) => { added: number, files: Array<{ path, size, status }> }` | Queues images given as data: URLs or `{ data, name?, mime? }` (data: URL or raw base64). Throws on undecodable or unsupported input. |
+| `generate(opts?)` | `(opts?: GenerateOptions) => Promise<GenerateReport>` | Generates a deterministic test image on any page (see §7). |
+| `extractVideoFrames(opts?)` | `(opts?: ExtractVideoFramesOptions) => Promise<VideoFramesReport>` | Extracts video frames (see §7b). |
 | `files()` | `() => Array<{ path: string, size: number, status: ItemStatus }>` | Lists currently queued images. |
 | `settings()` | `() => Settings` | Returns the active `Settings` object. |
-| `clear()` | `() => void` | Clears queued items and run stats (no-op while a run is active). |
+| `clear()` | `() => void` | Clears queued items and run stats (throws while a run is active) and revokes `blob:` URLs returned by earlier `save: "none"` calls. |
 
 ### `RunReport` JSON Schema (returned by `window.justImageThings.run()`)
 
@@ -92,29 +103,30 @@ Agents with browser automation tools (Playwright, Puppeteer, CDP, T3 Code previe
 }
 ```
 
-- `saved`: `{ to: "downloads" }` | `{ to: "zip", name: "<root>_processed.zip" }` | `{ to: "folder", name: "<folder>" }`.
+- `saved`: `{ to: "downloads" }` | `{ to: "zip", name: "<root>_processed.zip" }` | `{ to: "folder", name: "<folder>" }` | `{ to: "none" }`.
+- With `save: "none"`, each `"done"` entry also carries `mime` plus either `dataUrl` (base64 data: URL, outputs ≤256 KB) or `blobUrl` (a `blob:` URL for larger outputs; fetch it inside the page, and call `clear()` when finished to free memory).
 - `files[].status`: `"idle"` | `"queued"` | `"processing"` | `"done"` | `"skipped"` | `"error"`.
 - `files[].keptOriginal`: `true` when the original bytes were kept because re-encoding would have increased file size.
 
-### WebMCP (`navigator.modelContext`)
+### WebMCP (`document.modelContext`)
 
-In browsers implementing the draft WebMCP API (`navigator.modelContext.registerTool`), the page automatically registers two tools:
+In browsers implementing the draft WebMCP API, the page registers tools on `document.modelContext` (falling back to the legacy `navigator.modelContext`). Tools are scoped to the current route and are unregistered on navigation:
 
-1. **`convert_images`**
-   - Description: Convert, compress, resize or rename the images queued on the page (add them with `input#jit-files` first). Runs locally in the browser; results are downloaded; returns JSON `RunReport`.
-   - Input schema:
-     ```json
-     {
-       "type": "object",
-       "properties": {
-         "flags": { "type": "string", "description": "CLI-style settings, e.g. \"-f webp -q 75 --long-edge 1600\"" },
-         "save": { "type": "string", "enum": ["files", "zip"] }
-       }
-     }
-     ```
-2. **`list_queued_images`**
-   - Description: List the images queued on the page.
-   - Input schema: `{ "type": "object", "properties": {} }`
+| Route | Tool | `readOnlyHint` | Input |
+|---|---|:-:|---|
+| `/` | `convert_images` | `false` | `{ flags?: string, save?: "files" \| "zip" \| "none", images?: InlineImage[], clear?: boolean }` → `RunReport` |
+| `/` | `list_queued_images` | `true` | `{}` → `{ files: [{ path, size, status }] }` |
+| `/generate` | `generate_test_image` | `false` | `{ width?, height?, complexity?, seed?, format?, lossless?, targetBytes?, save?: "file" \| "none" }` → `GenerateReport` (§7) |
+| `/video-frames` | `extract_video_frames` | `false` | `{ video?: InlineImage, mode?, fps?, everyN?, startTime?, endTime?, maxFrames?, format?, quality?, save?: "zip" \| "files" \| "none" }` → `VideoFramesReport` (§7b) |
+
+- `InlineImage` is a data: URL string or `{ data: string, name?: string, mime?: string }` (`data` is a data: URL or raw base64).
+- Tools return the report as a plain JSON object (the shapes above), as the current `document.modelContext` draft specifies, rather than legacy MCP `{ content: [{ type: "text", text }] }` blocks.
+- Tools receive the agent's `AbortSignal`; cancelling a call cancels the conversion, generation or extraction.
+- The 404 page registers no tools.
+
+### Cross-origin isolation
+
+The site is served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (needed for multi-threaded WebAssembly). Calling `fetch()` from inside the page for images on another origin only works when that server sends CORS (`Access-Control-Allow-Origin`) or `Cross-Origin-Resource-Policy: cross-origin` headers. Attached files and inline data: URLs always work.
 
 ---
 
@@ -285,6 +297,49 @@ The `/generate` page creates deterministic synthetic test images completely loca
 - **Optional Target File Size (KB or MB)**: Presets `100 KB`, `500 KB`, `1 MB`, `5 MB`, or any custom positive size. Runs binary search over encoder quality first (for lossy formats) and then colour complexity (up to 14 attempts) to land within ±10% of the target byte size. Reports status (`matched`, `too-large`, `too-small`, or `closest`).
 - **Filename format**: `generated-<width>x<height>-<size>.<ext>` (e.g. `generated-1280x720-500KB.webp`).
 
+### Scripting the generator
+
+`window.justImageThings.generate(opts)` works on any page; on `/generate` the same call is also exposed as the WebMCP tool `generate_test_image`.
+
+```js
+await window.justImageThings.generate({
+  width: 1280, height: 720,   // defaults; 1–8192 per side, 40 MP max
+  complexity: 45,             // 0–100
+  seed: 42,                   // 0–2147483647
+  format: "webp",             // any encodable format or alias (not "original")
+  lossless: false,            // webp, avif, jxl only
+  targetBytes: 512000,        // optional; aims for ±10%
+  save: "file"                // "file" downloads it, "none" returns it inline
+})
+```
+
+`GenerateReport`:
+
+```json
+{
+  "ok": true,
+  "filename": "generated-1280x720-500KB.webp",
+  "width": 1280,
+  "height": 720,
+  "format": "webp",
+  "mime": "image/webp",
+  "size": 509844,
+  "lossless": false,
+  "quality": 78,
+  "complexity": 45,
+  "complexityAdjusted": false,
+  "seed": 42,
+  "targetBytes": 512000,
+  "status": "matched",
+  "attempts": 6,
+  "ms": 1240,
+  "saved": { "to": "downloads", "name": "generated-1280x720-500KB.webp" }
+}
+```
+
+- `status`: `"matched"` | `"too-large"` | `"too-small"` | `"closest"`. `quality` is `null` for formats without a quality setting.
+- With `save: "none"`, `saved` is `{ "to": "none" }` and the image is returned as `dataUrl` (≤256 KB) or `blobUrl`.
+
 ---
 
 ## 7b. Video Frame Extractor (`https://image.ruxera.com/video-frames`)
@@ -294,6 +349,50 @@ The `/video-frames` page parses video files locally in a Web Worker using hardwa
 - **Input formats**: MP4, MOV, WebM, MKV, OGG, MPEG-TS (H.264, HEVC, VP8, VP9, AV1 where supported by the browser).
 - **Extraction modes**: All frames (up to 5,000 per scan), Keyframes (I-frames from container index), fixed FPS (`1–120`), Every Nth frame, and optional start/end time range in seconds.
 - **Inspect, copy & batch download**: Virtualized grid with full-resolution lightbox (`←`/`→`, `Space`, `C`, `D`, `Esc`), one-click full-resolution PNG clipboard copy, Shift+click range multi-select, and full-resolution export to PNG, WebP, or JPEG via streaming ZIP, folder (Chromium), or individual files.
+- The headless CLI (`bun run agent`) is image-only; script video frames in the browser.
+
+### Scripting frame extraction
+
+On `/video-frames`, attach a video to the hidden input `input#jit-video-file` with your browser tool's file-upload action (or pass it inline as `video`), then call `window.justImageThings.extractVideoFrames(opts)` or the WebMCP tool `extract_video_frames`. On other pages the call works only with an inline `video` (it uses a temporary engine); without one it throws.
+
+```js
+await window.justImageThings.extractVideoFrames({
+  video: "data:video/mp4;base64,...", // optional when a video is loaded on /video-frames
+  mode: "fps",          // "all" (default) | "fps" | "every-n" | "keyframes"
+  fps: 2,               // 1–120, for mode "fps" (default 2)
+  everyN: 5,            // 1–1000, for mode "every-n" (default 5)
+  startTime: 0,         // seconds
+  endTime: 10,          // seconds; defaults to the end of the clip
+  maxFrames: 100,       // 1–5000 (default 5000)
+  format: "webp",       // "png" | "webp" | "jpeg" (defaults to the page's export settings, PNG otherwise)
+  quality: 90,          // 10–100, webp/jpeg only
+  save: "zip"           // "zip" | "files" | "none"; defaults to "files" for 1 frame, "zip" for more
+})
+```
+
+`VideoFramesReport`:
+
+```json
+{
+  "ok": true,
+  "cancelled": false,
+  "video": { "fileName": "clip.mp4", "width": 1920, "height": 1080, "duration": 12.5, "fps": 30, "codec": "avc1.640028", "formatName": "MP4", "engine": "webcodecs" },
+  "mode": "fps",
+  "format": "webp",
+  "quality": 90,
+  "total": 20,
+  "truncated": false,
+  "totalBytes": 2480120,
+  "ms": 3120,
+  "saved": { "to": "zip", "name": "clip-frames.zip" },
+  "frames": [
+    { "index": 0, "frameNumber": 1, "timestamp": 0, "filename": "clip-frame-0001.webp", "format": "webp", "mime": "image/webp", "size": 124006 }
+  ]
+}
+```
+
+- `saved`: `{ to: "zip", name }` | `{ to: "downloads" }` | `{ to: "none" }`. With `"none"`, each frame also has `dataUrl` (≤256 KB) or `blobUrl`.
+- `truncated` is `true` when `maxFrames` stopped the scan early. Only one extraction runs at a time.
 
 ---
 

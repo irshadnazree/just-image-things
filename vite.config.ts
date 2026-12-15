@@ -11,24 +11,31 @@ const ISOLATION_HEADERS = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
 }
 
+const PRODUCTION_INPUTS = {
+  main: resolve(import.meta.dirname, 'index.html'),
+  generate: resolve(import.meta.dirname, 'generate.html'),
+  videoFrames: resolve(import.meta.dirname, 'video-frames.html'),
+  notFound: resolve(import.meta.dirname, '404.html'),
+}
+
 export default defineConfig(({ mode }) => ({
-  plugins: mode === 'agent' ? [react()] : [react(), cloudflare()],
+  ...(mode === 'agent'
+    ? {
+        plugins: [],
+        publicDir: false,
+        build: {
+          outDir: AGENT_SITE_DIR,
+          emptyOutDir: true,
+          chunkSizeWarningLimit: 800,
+          rollupOptions: { input: resolve(import.meta.dirname, 'agent.html') },
+        },
+      }
+    : {
+        plugins: [react(), cloudflare()],
+        build: { chunkSizeWarningLimit: 800, rollupOptions: { input: PRODUCTION_INPUTS } },
+      }),
   server: { headers: ISOLATION_HEADERS },
   preview: { headers: ISOLATION_HEADERS },
-  build:
-    mode === 'agent'
-      ? { outDir: AGENT_SITE_DIR, emptyOutDir: true, chunkSizeWarningLimit: 800 }
-      : {
-          chunkSizeWarningLimit: 800,
-          rollupOptions: {
-            input: {
-              main: resolve(import.meta.dirname, 'index.html'),
-              generate: resolve(import.meta.dirname, 'generate.html'),
-              videoFrames: resolve(import.meta.dirname, 'video-frames.html'),
-              notFound: resolve(import.meta.dirname, '404.html'),
-            },
-          },
-        },
   worker: { format: 'es' },
   // WARNING: the codecs locate their .wasm files via import.meta.url, which pre-bundling breaks.
   optimizeDeps: {
@@ -38,7 +45,6 @@ export default defineConfig(({ mode }) => ({
       '@jsquash/jxl',
       '@jsquash/oxipng',
       '@jsquash/png',
-      '@jsquash/resize',
       '@jsquash/webp',
     ],
   },

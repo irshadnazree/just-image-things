@@ -208,6 +208,36 @@ describe('VideoFrameEngine protocol and concurrency', () => {
     expect(fallbackExtractCalled).toBe(false)
   })
 
+  it('warmup spawns the worker once and reuses it for later warmup and open calls', async () => {
+    const workers: Array<MockWorker> = []
+    const engine = new VideoFrameEngine(() => {
+      const worker = new MockWorker()
+      workers.push(worker)
+      return worker as unknown as Worker
+    })
+
+    expect(workers).toHaveLength(0)
+    engine.warmup()
+    expect(workers).toHaveLength(1)
+    expect(workers[0].sent).toEqual([])
+
+    engine.warmup()
+    expect(workers).toHaveLength(1)
+
+    const openPromise = engine.open(new File(['v'], 'clip.mp4', { type: 'video/mp4' }))
+    expect(workers).toHaveLength(1)
+    const openReq = workers[0].sent[0]
+    expect(openReq.type).toBe('open')
+    if (openReq.type === 'open') {
+      workers[0].emit({ type: 'opened', id: openReq.id, metadata: sampleMeta('clip.mp4') })
+    }
+    await expect(openPromise).resolves.toMatchObject({ fileName: 'clip.mp4' })
+
+    engine.warmup()
+    expect(workers).toHaveLength(1)
+    expect(workers[0].terminated).toBe(false)
+  })
+
   it('falls back to WASM WebP encoder when HTML canvas toBlob returns PNG for webp', async () => {
     let encodedQuality = 0
     const fakeCanvas = {

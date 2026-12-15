@@ -1,12 +1,17 @@
 import {
-  ALL_FORMATS,
   BlobSource,
   CanvasSink,
   EncodedPacketSink,
   Input,
   InputDisposedError,
+  MATROSKA,
+  MP4,
+  MPEG_TS,
+  OGG,
+  QTFF,
+  WEBM,
 } from 'mediabunny'
-import type { InputVideoTrack, WrappedCanvas } from 'mediabunny'
+import type { InputFormat, InputVideoTrack, WrappedCanvas } from 'mediabunny'
 import {
   FRAME_EXPORT_FORMATS,
   clampTimeRange,
@@ -31,6 +36,8 @@ const BATCH_FLUSH_MS = 45
 const MAX_EXPORT_IN_FLIGHT = 3
 const FULL_RES_CANVAS_POOL_SIZE = 3
 const RENDER_CURSOR_IDLE_MS = 10_000
+
+const VIDEO_FORMATS: Array<InputFormat> = [MP4, QTFF, MATROSKA, WEBM, OGG, MPEG_TS]
 
 let currentInput: Input | null = null
 let currentTrack: InputVideoTrack | null = null
@@ -231,7 +238,7 @@ async function handleOpen(id: number, file: File) {
   }
 
   const input = new Input({
-    formats: ALL_FORMATS,
+    formats: VIDEO_FORMATS,
     source: new BlobSource(file),
   })
 
